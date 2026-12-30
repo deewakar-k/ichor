@@ -1,0 +1,13 @@
+Package {
+    name: "ichor.trash"
+    version: "0.1.0"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    deps: [Dep { name: "ichor", caps: [.Clock, .Env, .Fs, .Stdio] }]
+    ffi: Ffi {
+        symbols: [
+            "renamex_np", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "NSFileManager", "NSString", "NSURL", "defaultManager", "stringWithUTF8String:",
+            "fileURLWithPath:", "trashItemAtURL:resultingItemURL:error:", "path", "UTF8String", "code",
+        ]
+        macos: Link { frameworks: ["Foundation"] }
+    }
+}

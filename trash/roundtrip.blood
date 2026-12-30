@@ -1,0 +1,48 @@
+/// Moves two made-up folders to the real trash, or takes them back. It exists to prove the real
+/// trash works, and can never act on anything else: the folder and the names are fixed, and a marker
+/// file must be there. Run it twice, so taking back happens in a new process.
+namespace ichor.trash.roundtrip
+
+const MARKER: str = "made-by-ichor-for-testing"
+
+/// Exit status: 0 everything moved, 1 something didn't, 2 wrong arguments or no test folder.
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, ichor.trash.Apple, ichor.trash.MacTrash } {
+        let args = std.os.args()
+        let home = ichor.home_folder()
+        let top = (try std.sys.Fs.resolve("${std.sys.Env.var("TMPDIR") ?? "/nowhere"}/ichor-step-15")).ok() ?? "/nowhere"
+        if args.len() != 1 || !(std.sys.Fs.exists("$top/$MARKER") ?? false) {
+            std.sys.Stdio.eprintln("usage: roundtrip move | back, with the test folder in place")
+            return 2
+        }
+        let style = ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }
+        if args[0] == "move" {
+            let plans: Vec<ichor.FrozenPlan> = []
+            for name in ["one", "two"] {
+                let frozen: Option<ichor.FrozenPlan> = try { ichor.freeze_plan("$top/code", name, std.sys.Clock.wall(), home)? } catch {
+                    std.sys.IoError { .. } | ichor.NotDirectory { .. } => .None,
+                }
+                if frozen is .Some(p) { plans.push(p.clone()) }
+            }
+            if plans.len() != 2 { return 2 }
+            let receipt = ichor.carry_out(plans, std.sys.Clock.wall(), home)
+            std.sys.Stdio.eprintln(ichor.receipt_page(receipt, style))
+            for line in receipt.lines { if line.outcome is .Moved { landed } { std.sys.Stdio.eprintln("landed $landed") } }
+            return if receipt.complete { 0 } else { 1 }
+        }
+        if args[0] != "back" { return 2 }
+        match ichor.last_clean(home) {
+            .Nothing { reason } => {
+                std.sys.Stdio.eprintln(reason)
+                1
+            },
+            .Found { journal } => {
+                // Whatever else was ever cleaned is not this program's business.
+                for entry in journal.entries { if !entry.path.starts_with("$top/code/") { return 2 } }
+                let receipt = ichor.undo(journal, home)
+                std.sys.Stdio.eprintln(ichor.undo_page(receipt, style))
+                if receipt.complete { 0 } else { 1 }
+            },
+        }
+    }
+}

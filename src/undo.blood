@@ -9,7 +9,7 @@ pub enum LastClean {
 }
 
 /// The last clean that moved anything. Older ones are never offered in its place.
-priv fn last_clean(home: str) -> LastClean needs { std.sys.Fs } {
+pub fn last_clean(home: str) -> LastClean needs { std.sys.Fs } {
     let list = read_journals(home)
     for found in list.journals {
         let journal = found.clone()
@@ -35,7 +35,7 @@ priv fn last_clean(home: str) -> LastClean needs { std.sys.Fs } {
 priv fn later_id(a: str, b: str) -> bool { a.len() > b.len() || (a.len() == b.len() && a > b) }
 
 /// Puts back what the person agreed to in `agreed`, while holding the lock.
-priv fn undo(agreed: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+pub fn undo(agreed: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
     let refusal = try {
         let held = take_lock(home)?
         defer std.sys.Fs.close_quiet(move held)
@@ -116,7 +116,7 @@ priv fn put_back(entry: JournalEntry, landed: str) -> Outcome needs { std.sys.Fs
 }
 
 /// The receipt of an undo, for a person to read.
-priv fn undo_page(receipt: Receipt, s: Style) -> str {
+pub fn undo_page(receipt: Receipt, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "undo")}\n"
     push_outcomes(mut out, receipt, "put back", "failed, and still in the trash", s)
     if !moved_any(receipt) {

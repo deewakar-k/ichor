@@ -1,0 +1,46 @@
+/// Everything here happens inside temporary folders. Nothing reaches the person's trash: the one
+/// call to Apple's trash is for a path that doesn't exist.
+namespace ichor.trash
+
+priv fn back(landed: str, path: str) -> str needs { ichor.Trash } {
+    try {
+        ichor.Trash.take_back(landed, path)?
+        "back"
+    } catch { ichor.TrashRefused { reason } => reason.clone() }
+}
+
+test "taking back moves the folder, and refuses when anything at all is in the way" {
+    provide { std.sys.Host, Apple, MacTrash } {
+        let work = std.r#test.TempDir.with_prefix("ichor-mac")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let kept = "${work.path()}/kept é🩸"
+        std.sys.Fs.make_dir_all("$kept/inner")?
+        for what in ["empty folder", "full folder", "file", "link", "broken link"] {
+            let spot = "${work.path()}/$what"
+            match what {
+                "empty folder" => std.sys.Fs.make_dir_all(spot)?,
+                "full folder" => std.sys.Fs.make_dir_all("$spot/theirs")?,
+                "file" => std.sys.write_text(spot, "theirs")?,
+                "link" => std.sys.Fs.symlink(kept, spot)?,
+                _ => std.sys.Fs.symlink("/nowhere", spot)?,
+            }
+            let before = std.sys.Fs.stat(spot)?.inode
+            assert back(kept, spot) == "something is already there"
+            assert std.sys.Fs.stat(spot)?.inode == before && std.sys.Fs.exists("$kept/inner")?
+        }
+        let id = std.sys.Fs.stat(kept)?.inode
+        assert back(kept, "${work.path()}/home") == "back"
+        assert std.sys.Fs.stat("${work.path()}/home")?.inode == id && std.sys.Fs.exists("${work.path()}/home/inner")? && !std.sys.Fs.exists(kept)?
+        assert back("${work.path()}/gone", "${work.path()}/x") == "it isn't in the trash any more"
+        assert back("${work.path()}/home", "${work.path()}/no/such/x") == "it isn't in the trash any more"
+    }
+}
+
+test "apple refuses a folder that doesn't exist, and we hear why" {
+    provide { std.sys.Host, Apple, MacTrash } {
+        let work = std.r#test.TempDir.with_prefix("ichor-mac")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let answer = try { ichor.Trash.put("${work.path()}/never-existed")? } catch { ichor.TrashRefused { reason } => "refused: $reason" }
+        assert answer == "refused: it isn't there any more"
+    }
+}

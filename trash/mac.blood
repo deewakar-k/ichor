@@ -1,0 +1,102 @@
+/// The real trash, through Apple's own "move to trash" and a rename that never replaces anything.
+namespace ichor.trash
+
+/// An Apple object. Only valid until the pool it was made in is emptied.
+@derive(Copy)
+@repr(transparent) struct Obj { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent) struct Class { priv raw: u64 }
+
+/// Apple's objects are thrown away together when their pool is emptied.
+@repr(transparent) linear struct Pool { priv raw: u64 }
+
+pub extern service Apple {
+    fn open_pool() -> Pool = "objc_autoreleasePoolPush"
+    fn empty_pool(pool: Pool) = "objc_autoreleasePoolPop"
+    @objc_class("NSFileManager") fn file_manager() -> Class
+    @objc_class("NSString") fn string_class() -> Class
+    @objc_class("NSURL") fn url_class() -> Class
+    @objc("defaultManager") fn default_manager(cls: Class) -> Obj
+    @objc("stringWithUTF8String:") fn string(cls: Class, text: std.ffi.CStr) -> Option<Obj>
+    @objc("fileURLWithPath:") fn file_url(cls: Class, path: Obj) -> Obj
+    @objc("trashItemAtURL:resultingItemURL:error:") fn trash_item(manager: Obj, url: Obj, mut landed: u64, mut error: u64) -> bool
+    @objc("path") fn path_of(url: Obj) -> Option<Obj>
+    @objc("UTF8String") fn utf8(text: Obj) -> std.ffi.CStr
+    @objc("code") fn code_of(error: Obj) -> i64
+    /// Renames `from` to `to`. With `NEVER_REPLACE` it fails, changing nothing, when anything is at `to`.
+    fn rename_with(from: std.ffi.CStr, to: std.ffi.CStr, flags: u32) -> i32 fails { std.os.Errno } = "renamex_np"
+}
+
+/// Apple's `RENAME_EXCL`.
+const NEVER_REPLACE: u32 = 4
+
+pub layer MacTrash: ichor.Trash needs { Apple } {
+    fn put(path: str) -> str fails { ichor.TrashRefused } {
+        provide { std.mem.Arena } {
+            let text = std.ffi.CStr.from_str(path) catch { std.Malformed { .. } => fail ichor.TrashRefused { reason: "its name can't be passed to macos" } }
+            let pool = Apple.open_pool()
+            let answer = ask_apple(text)
+            close_pool(move pool)
+            match answer {
+                .Ok(landed) => landed.clone(),
+                .Err(refused) => fail ichor.TrashRefused { reason: refused.reason.clone() },
+            }
+        }
+    }
+
+    fn take_back(landed: str, path: str) fails { ichor.TrashRefused } {
+        provide { std.mem.Arena } {
+            try {
+                let _ = Apple.rename_with(std.ffi.CStr.from_str(landed)?, std.ffi.CStr.from_str(path)?, NEVER_REPLACE)?
+            } catch {
+                std.Malformed { .. } => fail ichor.TrashRefused { reason: "its name can't be passed to macos" },
+                std.os.Errno { code } => fail ichor.TrashRefused { reason: rename_reason(code) },
+            }
+        }
+    }
+}
+
+/// Empties the pool and gives up its handle, so nothing can use it again.
+priv fn close_pool(move pool: Pool) needs { Apple } {
+    Apple.empty_pool(pool)
+    let Pool { raw } = pool
+    let _ = raw
+}
+
+/// Moves what is at `path` to the trash and answers where it landed. An empty answer means it moved
+/// but Apple didn't say where, which ichor then calls unclear. Needs an open pool.
+priv fn ask_apple(path: std.ffi.CStr) -> Result<str, ichor.TrashRefused> needs { Apple } {
+    let .Some(name) = Apple.string(Apple.string_class(), path) else {
+        return .Err(ichor.TrashRefused { reason: "its name can't be passed to macos" })
+    }
+    let landed: u64 = 0
+    let error: u64 = 0
+    let manager = Apple.default_manager(Apple.file_manager())
+    if !Apple.trash_item(manager, Apple.file_url(Apple.url_class(), name), mut landed, mut error) {
+        return .Err(ichor.TrashRefused { reason: if error == 0 { "macos refused and didn't say why" } else { apple_reason(Apple.code_of(Obj { raw: error })) } })
+    }
+    if landed == 0 { return .Ok("") }
+    let .Some(place) = Apple.path_of(Obj { raw: landed }) else { return .Ok("") }
+    .Ok(Apple.utf8(place).to_str() ?? "")
+}
+
+/// Apple's error numbers for files, in words.
+priv fn apple_reason(code: i64) -> str {
+    match code {
+        4 | 260 => "it isn't there any more",
+        257 | 513 => "macos didn't allow it",
+        640 => "the disk is full",
+        642 => "the disk is read-only",
+        3328 => "this disk has no trash",
+        _ => "macos refused, with error $code",
+    }
+}
+
+priv fn rename_reason(code: i32) -> str {
+    if code == std.os.EEXIST || code == std.os.ENOTEMPTY { return "something is already there" }
+    if code == std.os.ENOENT { return "it isn't in the trash any more" }
+    if code == std.os.EPERM || code == std.os.EACCES { return "macos didn't allow it" }
+    if code == std.os.EXDEV { return "the trash is on another disk" }
+    "macos refused: ${std.text.ascii_lower_str((std.os.Errno { code }).message())}"
+}

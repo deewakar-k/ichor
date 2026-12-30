@@ -49,7 +49,7 @@ pub struct Receipt {
 const NO_JOURNAL: str = "ichor couldn't write its journal, so it stopped"
 
 /// Carries out `plans` while holding the lock.
-priv fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+pub fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
     // Plans that were never ready are explained without leaving anything behind.
     let any_ready = false
     for frozen in plans { if frozen.plan.ready { any_ready = true } }
@@ -151,7 +151,7 @@ priv fn identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
 }
 
 /// The receipt for a person to read.
-priv fn receipt_page(receipt: Receipt, s: Style) -> str {
+pub fn receipt_page(receipt: Receipt, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "receipt")}\n"
     push_outcomes(mut out, receipt, "moved to the trash", "failed, and still where it was", s)
     if !moved_any(receipt) {
