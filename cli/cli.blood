@@ -1,0 +1,205 @@
+/// The `ichor` command: reads the arguments, asks the person, and prints the answer.
+namespace ichor.cli
+
+pub const VERSION: str = "0.1.0"
+
+const HELP: str = """
+
+  ichor   see which projects are eating your disk space
+
+  ichor [folder]                   list projects by size
+  ichor show <project> [folder]    where it is, and how to get it back
+  ichor plan <project> [folder]    what clean would do, without doing it
+  ichor clean <project> [folder]   move its dependencies to the trash, once you say yes
+  ichor undo                       put back the last clean
+
+  without a folder, ichor uses the one you're in.
+  name a project the way the list shows it, like clients/chat.
+
+  for programs and agents
+    --json works with the list, show and plan.
+    clean and undo need a person at a terminal. nothing is ever deleted.
+    exit codes: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure
+
+
+"""
+
+/// What the person asked for.
+enum Request {
+    List { folder: str },
+    Show { project: str, folder: str },
+    Plan { project: str, folder: str },
+    Clean { project: str, folder: str },
+    Undo,
+    Help,
+    Version,
+    Wrong,
+}
+
+/// Exit status: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } {
+    let json = args.contains("--json")
+    let request = parse([a.clone() for a in args if a != "--json"])
+    let folder = match request {
+        .List { folder } | .Show { folder, .. } | .Plan { folder, .. } | .Clean { folder, .. } => folder.clone(),
+        _ => "",
+    }
+    let takes_json = request is .List(_) || request is .Show { .. } || request is .Plan { .. }
+    if request is .Wrong || (json && !takes_json) {
+        std.sys.Stdio.eprintln("that isn't something ichor understands. try: ichor --help")
+        return 2
+    }
+    try {
+        match request {
+            .List { folder } => list(folder, json)?,
+            .Show { project, folder } => show(project, folder, json)?,
+            .Plan { project, folder } => plan(project, folder, json)?,
+            .Clean { project, folder } => clean(project, folder)?,
+            .Undo => undo()?,
+            .Help => {
+                std.sys.Stdio.write_out(HELP)?
+                0
+            },
+            .Version | .Wrong => {
+                std.sys.Stdio.write_out("ichor $VERSION\n")?
+                0
+            },
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("cannot scan ${clean_name(folder)}: ${ichor.in_words(kind)}")
+            1
+        },
+        ichor.NotDirectory { kind } => {
+            std.sys.Stdio.eprintln("cannot scan ${clean_name(folder)}: expected a folder, found a $kind")
+            1
+        },
+    }
+}
+
+priv fn parse(words: Vec<str>) -> Request {
+    if words.len() == 1 && (words[0] == "--help" || words[0] == "-h") { return .Help }
+    if words.len() == 1 && words[0] == "--version" { return .Version }
+    for word in words { if word.starts_with("-") { return .Wrong } }
+    if words.is_empty() { return .List { folder: "." } }
+    if words[0] == "undo" { return if words.len() == 1 { .Undo } else { .Wrong } }
+    if ["show", "plan", "clean"].to_vec().contains(words[0]) {
+        if words.len() < 2 || words.len() > 3 { return .Wrong }
+        let project = words[1].clone()
+        let folder = if words.len() == 3 { words[2].clone() } else { "." }
+        return match words[0] {
+            "show" => .Show { project, folder },
+            "plan" => .Plan { project, folder },
+            _ => .Clean { project, folder },
+        }
+    }
+    if words.len() == 1 { .List { folder: words[0].clone() } } else { .Wrong }
+}
+
+priv fn style() -> ichor.Style needs { std.sys.Env, std.sys.Stdio } { ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() } }
+
+priv fn clean_name(text: str) -> str { std.text.escape_term_hazards(text) }
+
+priv fn list(folder: str, json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+    let report = ichor.report_on(folder)?
+    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(style(), std.sys.Clock.wall()) })?
+    if report.complete { return 0 }
+    let count = report.issues.len()
+    std.sys.Stdio.eprintln("$count ${if count == 1 { "item" } else { "items" }} couldn't be read. totals cover only what was checked.")
+    for issue in report.issues { std.sys.Stdio.eprintln("  ${clean_name(issue.path)}: ${issue.reason}") }
+    3
+}
+
+/// The project called `name` in `report`. When there isn't one, says so and what may have been meant.
+priv fn find(report: ichor.Report, name: str) -> Option<ichor.ProjectDetail> needs { std.sys.Stdio } {
+    if report.project(name) is .Some(found) { return .Some(found.clone()) }
+    let similar = report.similar(name)
+    std.sys.Stdio.eprintln("no project called ${clean_name(name)} here${if similar.is_empty() { "" } else { ". did you mean:" }}")
+    for path in similar { std.sys.Stdio.eprintln("  ${clean_name(path)}") }
+    if !report.complete { std.sys.Stdio.eprintln("some folders couldn't be read, so it may be in one of those.") }
+    .None
+}
+
+priv fn show(project: str, folder: str, json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+    let .Some(detail) = find(ichor.report_on(folder)?, project) else { return 1 }
+    std.sys.Stdio.write_out(if json { "${detail.to_json_line()}\n" } else { detail.page(style(), std.sys.Clock.wall()) })?
+    if detail.complete { 0 } else { 3 }
+}
+
+priv fn plan(project: str, folder: str, json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+    let .Some(detail) = find(ichor.report_on(folder)?, project) else { return 1 }
+    let p = detail.plan(std.sys.Clock.wall(), ichor.home_folder())
+    std.sys.Stdio.write_out(if json { "${p.to_json_line()}\n" } else { p.page(style()) })?
+    if detail.complete { 0 } else { 3 }
+}
+
+/// Whether someone can read the question and type the answer.
+priv fn person_present() -> bool needs { std.sys.Stdio } { std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) }
+
+priv fn clean(project: str, folder: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
+    if !person_present() {
+        std.sys.Stdio.eprintln("clean needs a person at a terminal. to only look, use: ichor plan ${clean_name(project)}")
+        return 1
+    }
+    let home = ichor.home_folder()
+    let .Some(found) = ichor.freeze_plan(folder, project, std.sys.Clock.wall(), home)? else {
+        let _ = find(ichor.report_on(folder)?, project)
+        return 1
+    }
+    let frozen = found.clone()
+    std.sys.Stdio.write_out(frozen.plan.body(style()))?
+    let word = if frozen.plan.ready { "move" } else if frozen.plan.only_yours { "move all" } else { "" }
+    if word == "" || !agreed(word, if word == "move" { "to confirm" } else { "to include them" })? {
+        std.sys.Stdio.write_out("\n  nothing was moved.\n\n")?
+        return 1
+    }
+    frozen.accept_yours()
+    let receipt = ichor.carry_out([move frozen], std.sys.Clock.wall(), home)
+    std.sys.Stdio.write_out(ichor.receipt_page(receipt, style()))?
+    status_of(receipt)
+}
+
+priv fn undo() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError } {
+    if !person_present() {
+        std.sys.Stdio.eprintln("undo needs a person at a terminal")
+        return 1
+    }
+    let home = ichor.home_folder()
+    match ichor.last_clean(home) {
+        .Nothing { reason } => {
+            std.sys.Stdio.eprintln(reason)
+            1
+        },
+        .Found { journal } => {
+            std.sys.Stdio.write_out(ichor.undo_preview(journal, style()))?
+            if !agreed("undo", "to confirm")? {
+                std.sys.Stdio.write_out("\n  nothing was put back.\n\n")?
+                return 1
+            }
+            let receipt = ichor.undo(journal, home)
+            std.sys.Stdio.write_out(ichor.undo_page(receipt, style()))?
+            status_of(receipt)
+        },
+    }
+}
+
+/// The exit status for `receipt`. A folder that may have moved, or a move that couldn't be recorded,
+/// is never called done or untouched.
+priv fn status_of(receipt: ichor.Receipt) -> u8 {
+    if receipt.complete && receipt.problem is .None { return 0 }
+    for line in receipt.lines { if line.outcome is .Moved(_) || line.outcome is .Unclear(_) { return 3 } }
+    1
+}
+
+/// Asks the person to type `word`, exactly. Anything else, even just enter, means no.
+priv fn agreed(word: str, why: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("\n  type $word $why, or press enter to stop: ")?
+    let typed = std.bytes.Bytes.new()
+    loop {
+        let more = std.sys.Stdio.read_in(mut typed)?
+        let text = typed.to_str() ?? ""
+        if text.contains("\n") { return text.split("\n")[0] == word }
+        // The input ended without enter, so nobody finished saying yes.
+        if more == 0 { return false }
+    }
+}

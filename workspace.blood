@@ -1,6 +1,6 @@
 /// `ichor` looks, plans and keeps the journal. `ichor.trash` is the only part allowed to call
-/// Apple's code, kept apart so the scanner never has that power.
+/// Apple's code, kept apart so the scanner never has that power. `ichor.cli` is the command itself.
 Workspace {
-    members: [".", "trash"]
+    members: [".", "trash", "cli"]
     toolchain: "0.0.27"
 }

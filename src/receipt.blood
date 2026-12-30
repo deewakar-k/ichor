@@ -52,7 +52,7 @@ const NO_JOURNAL: str = "ichor couldn't write its journal, so it stopped"
 pub fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
     // Plans that were never ready are explained without leaving anything behind.
     let any_ready = false
-    for frozen in plans { if frozen.plan.ready { any_ready = true } }
+    for frozen in plans { if may_run(frozen) { any_ready = true } }
     if !any_ready { return carry_out_alone(plans, now, home) }
     try {
         let held = take_lock(home)?
@@ -109,7 +109,7 @@ priv fn journal_saved(journal: Journal, home: str) -> bool needs { std.sys.Fs } 
 
 /// Why `frozen` must not be carried out after all.
 priv fn reason_to_skip(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Option<str> needs { std.sys.Fs } {
-    if !frozen.plan.ready { return .Some(frozen.plan.blockers[0].clone()) }
+    if !may_run(frozen) { return .Some(frozen.plan.blockers[0].clone()) }
     if frozen.what_changed(now, home) is .Some(what) { return .Some(what) }
     if identity(frozen.target) is .None { return .Some("it couldn't be found") }
     .None
@@ -155,11 +155,19 @@ pub fn receipt_page(receipt: Receipt, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "receipt")}\n"
     push_outcomes(mut out, receipt, "moved to the trash", "failed, and still where it was", s)
     if !moved_any(receipt) {
-        out.push("\n  nothing was moved.\n\n")
+        out.push(if unsure(receipt) { UNSURE } else { "\n  nothing was moved.\n\n" })
     } else {
         out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} moved. you get the space back when you empty the trash.\n\n")
     }
     out
+}
+
+const UNSURE: str = "\n  ichor can't tell where it is now. look in its old place and in the trash.\n\n"
+
+/// Whether something may have moved without ichor being able to confirm it.
+priv fn unsure(receipt: Receipt) -> bool {
+    for line in receipt.lines { if line.outcome is .Unclear(_) { return true } }
+    false
 }
 
 priv fn moved_any(receipt: Receipt) -> bool {

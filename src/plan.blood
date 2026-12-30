@@ -12,6 +12,9 @@ pub struct Plan {
     pub ready: bool,
     /// Why this plan must not be carried out.
     pub blockers: Vec<str>,
+    /// True when the only thing in the way is that some things inside may be the person's own. They
+    /// can then decide to include them.
+    pub only_yours: bool,
     /// What a person should think about first. These don't stop the plan.
     pub cautions: Vec<str>,
     pub moves: Vec<PlannedMove>,
@@ -38,11 +41,15 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
     if !detail.complete { blockers.push("part of the project couldn't be read") }
     if project.recent(now) { cautions.push("the project changed ${project.age(now)}, so you may be using it") }
     let moves: Vec<PlannedMove> = []
+    let yours: u64 = 0
     for item in project.items {
         let target = std.path.normalize(std.path.join(detail.root, item.path))
         if risky_place(target, home) is .Some(reason) { blockers.push(reason) }
         if item.contents.others > 0 { blockers.push("it holds something that isn't a file, a folder or a link") }
-        if !item.strays.is_empty() { blockers.push("${counted(item.strays.len(), "thing")} inside may be yours") }
+        if !item.strays.is_empty() {
+            blockers.push("${counted(item.strays.len(), "thing")} inside may be yours")
+            yours += 1
+        }
         if !item.contents_checked { blockers.push("ichor couldn't check everything inside for files of your own") }
         if item.restore_command == "" { cautions.push("it isn't clear which command would get it back") }
         moves.push(PlannedMove {
@@ -59,6 +66,7 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
         root: detail.root.clone(),
         project: project.path.clone(),
         ready: blockers.is_empty(),
+        only_yours: yours > 0 && blockers.len() == yours,
         blockers,
         cautions,
         moves,
@@ -67,8 +75,13 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
 
 pub fn Plan.to_json_line(plan: Plan) -> str { harmless_json(std.json.encode(plan)) }
 
-/// `plan` for a person to read.
+/// `plan` for a person who only wants to look.
 pub fn Plan.page(plan: Plan, s: Style) -> str {
+    "${plan.body(s)}\n  this is only a plan. nothing was moved.\n\n"
+}
+
+/// `plan` for a person to read, without saying what happens next.
+pub fn Plan.body(plan: Plan, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "plan for ${std.text.escape_term_hazards(plan.project)}")}\n"
     for m in plan.moves {
         out.push("\n  ${paint(s, .Dim, "would go to the trash")}\n")
@@ -88,6 +101,5 @@ pub fn Plan.page(plan: Plan, s: Style) -> str {
     for caution in plan.cautions { push_fact(mut out, "think first", paint(s, .Warn, caution), s) }
     for blocker in plan.blockers { push_fact(mut out, "not ready", paint(s, .Warn, blocker), s) }
     if plan.ready { push_fact(mut out, "ready", "nothing found that should stop it", s) }
-    out.push("\n  this is only a plan. nothing was moved.\n\n")
     out
 }

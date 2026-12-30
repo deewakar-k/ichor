@@ -120,9 +120,17 @@ pub fn undo_page(receipt: Receipt, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "undo")}\n"
     push_outcomes(mut out, receipt, "put back", "failed, and still in the trash", s)
     if !moved_any(receipt) {
-        out.push("\n  nothing was put back.\n\n")
+        out.push(if unsure(receipt) { UNSURE } else { "\n  nothing was put back.\n\n" })
     } else {
         out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} is back where it was.\n\n")
     }
+    out
+}
+
+/// What `undo` would put back, for a person to read before saying yes.
+pub fn undo_preview(journal: Journal, s: Style) -> str {
+    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "undo the last clean")}\n"
+    let lines = [(std.text.escape_term_hazards(e.path), human_size(e.bytes)) for e in journal.entries if e.state is .Moved(_)]
+    push_group(mut out, "would come back from the trash", lines, .Dim, s)
     out
 }

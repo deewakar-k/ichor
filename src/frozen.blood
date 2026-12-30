@@ -21,7 +21,15 @@ pub struct FrozenPlan {
     priv target: str,
     /// Everything in `target`, in path order. `None` when part of it couldn't be read.
     priv seen: Option<Vec<Seen>>,
+    /// The person saw what may be theirs and said to include it.
+    priv accepted: bool,
 }
+
+/// Includes what may be the person's own, because they said so. Does nothing for any other problem.
+pub fn FrozenPlan.accept_yours(mut frozen: FrozenPlan) { frozen.accepted = frozen.plan.only_yours }
+
+/// Whether nothing stands in the way of carrying the plan out.
+priv fn may_run(frozen: FrozenPlan) -> bool { frozen.plan.ready || frozen.accepted }
 
 /// Plans the cleaning of `project`, found by scanning `dir`. `None` when there is no such project.
 pub fn freeze_plan(dir: str, project: str, now: std.time.Timestamp, home: str) -> Option<FrozenPlan> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
@@ -31,7 +39,7 @@ pub fn freeze_plan(dir: str, project: str, now: std.time.Timestamp, home: str) -
     let detail = report_on(dir)?.project(project) ?? return .None
     let plan = detail.plan(now, home)
     for m in plan.moves { if std.path.normalize("${plan.root}/${m.path}") != target { return .None } }
-    .Some(FrozenPlan { plan, dir: dir.clone(), target, seen })
+    .Some(FrozenPlan { plan, dir: dir.clone(), target, seen, accepted: false })
 }
 
 /// What is different now, in words, or `None` when everything is exactly as it was. Runs every
@@ -56,6 +64,8 @@ priv fn recheck(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Optio
         let detail = report_on(frozen.dir)?.project(frozen.plan.project) ?? return .Some("the project isn't there any more")
         let plan = detail.plan(now, home)
         if plan.root != frozen.plan.root { return .Some("the folder you scanned is somewhere else now") }
+        // The picture is compared too, so these are the very things the person said yes to.
+        if frozen.accepted && plan.only_yours && strays_of(plan) == strays_of(frozen.plan) { return .None }
         if !plan.ready { return .Some("it's no longer ready: ${plan.blockers[0]}") }
         .None
     } catch {
@@ -107,6 +117,13 @@ priv fn first_difference(before: Vec<Seen>, after: Vec<Seen>) -> Option<Differen
         if !gone { j += 1 }
     }
     best
+}
+
+/// Everything in the plan that may be the person's own, with the reasons, as one text to compare.
+priv fn strays_of(plan: Plan) -> str {
+    let all: Vec<str> = []
+    for m in plan.moves { for x in m.strays { all.push("${x.path}\n${x.reason}") } }
+    std.text.join(all, "\n")
 }
 
 /// Everything the plan would move, in bytes.

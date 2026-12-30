@@ -1,7 +1,7 @@
 /// Moves two made-up folders to the real trash, or takes them back. It exists to prove the real
 /// trash works, and can never act on anything else: the folder and the names are fixed, and a marker
 /// file must be there. Run it twice, so taking back happens in a new process.
-namespace ichor.trash.roundtrip
+namespace ichor.cli.roundtrip
 
 const MARKER: str = "made-by-ichor-for-testing"
 
