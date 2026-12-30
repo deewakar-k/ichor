@@ -1,0 +1,98 @@
+/// ichor's diary of what it moved, one file for each clean. It is written before and after every
+/// move, so it can be trusted after a crash. Kept in the person's own Library, readable only by them.
+namespace ichor
+
+const JOURNAL_VERSION: u64 = 1
+
+@derive(std.Json)
+pub enum JournalState {
+    /// Not reached yet.
+    Planned,
+    /// Written just before the move. Found after a crash, it means: go and look.
+    Moving,
+    Moved { landed: str },
+    Skipped { reason: str },
+    Failed { reason: str },
+    Unclear { reason: str },
+}
+
+@derive(std.Json)
+pub struct JournalEntry {
+    /// Where the folder was, from the root of the disk.
+    pub path: str,
+    pub bytes: u64,
+    /// The folder's disk and serial number, to recognize it again.
+    pub dev: u64,
+    pub inode: u64,
+    pub state: JournalState,
+}
+
+@derive(std.Json)
+pub struct Journal {
+    pub version: u64,
+    /// When the clean started, in nanoseconds since 1970. Also the file's name.
+    pub id: str,
+    pub entries: Vec<JournalEntry>,
+}
+
+/// Every journal, newest first, and the names of any files that can't be understood.
+pub struct JournalList {
+    pub journals: Vec<Journal>,
+    pub unreadable: Vec<str>,
+}
+
+priv fn journal_folder(home: str) -> str { "$home/Library/Application Support/ichor/journal" }
+
+/// Writes `journal` so that it survives losing power, or fails and leaves the old one as it was.
+priv fn save_journal(journal: Journal, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = journal_folder(home)
+    let own = std.path.parent(folder) ?? folder.clone()
+    let shared = std.path.parent(own) ?? own.clone()
+    if !std.sys.Fs.exists(shared)? { std.sys.Fs.make_dir_all(shared)? }
+    // 0o700: only the person can open these. A link or a file in their place is refused.
+    for private in [own, folder.clone()] {
+        if !std.sys.Fs.exists(private)? { std.sys.Fs.create_dir_mode(private, 0o700)? }
+        if std.sys.Fs.stat(private)?.kind != .Dir { fail std.sys.io(.NotDir, private) }
+    }
+    std.sys.Fs.write("$folder/${journal.id}.json", std.bytes.of_str(std.json.encode(journal)))?
+}
+
+/// Reads every journal in `home`. Changes nothing.
+priv fn read_journals(home: str) -> JournalList needs { std.sys.Fs } {
+    let list = JournalList { journals: [], unreadable: [] }
+    let folder = journal_folder(home)
+    for entry in entries_in(folder) {
+        if !entry.name.ends_with(".json") { continue }
+        let found: Option<Journal> = try {
+            let text = std.sys.Fs.read_regular_bounded_nofollow("$folder/${entry.name}", LOCKFILE_MAX_BYTES)?.to_str()?
+            .Some(std.json.decode<Journal>(text)?)
+        } catch { std.sys.IoError { .. } | std.Malformed { .. } | std.json.Bad { .. } => .None }
+        if found is .Some(journal) && journal.version == JOURNAL_VERSION && "${journal.id}.json" == entry.name {
+            list.journals.push(journal.clone())
+        } else {
+            list.unreadable.push(entry.name.clone())
+        }
+    }
+    // Longer numbers are later ones, so compare lengths before digits.
+    list.journals.sort_by { a, b => b.id.len().cmp(a.id.len()).then(b.id.cmp(a.id)) }
+    list.unreadable.sort()
+    list
+}
+
+/// Works out what became of anything a crash left unfinished, by looking at the disk. Never guesses
+/// where a missing folder went.
+priv fn settle(mut journal: Journal) needs { std.sys.Fs } {
+    for i in 0..journal.entries.len() {
+        let entry = journal.entries[i].clone()
+        if entry.state is .Planned {
+            journal.entries[i].state = .Skipped { reason: "ichor stopped before it got to this" }
+        } else if entry.state is .Moving {
+            let still_here = identity(entry.path) == .Some(std.sys.FileId { dev: entry.dev, low: entry.inode })
+            journal.entries[i].state = if still_here {
+                .Skipped { reason: "ichor stopped before it moved" }
+            } else {
+                .Unclear { reason: "ichor stopped while moving it. look for it in the trash" }
+            }
+        }
+    }
+}

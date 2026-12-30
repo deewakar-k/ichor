@@ -108,7 +108,7 @@ priv fn line(path: str, bytes: u64, move outcome: Outcome) -> ReceiptLine { Rece
 
 test "the receipt groups everything and explains the space" {
     let r = Receipt {
-        complete: false, moved_bytes: 5_200_000,
+        complete: false, moved_bytes: 5_200_000, journal: "1", problem: .None,
         lines: [
             line("/Users/me/code/old/node_modules", 5_200_000, .Moved { landed: "/Users/me/.Trash/node_modules" }),
             line("/Users/me/code/b/node_modules", 10, .Skipped { reason: "b/node_modules/new.js is new" }),
@@ -136,7 +136,7 @@ test "the receipt groups everything and explains the space" {
 
 
 """
-    let none = Receipt { complete: false, moved_bytes: 0, lines: [line("/x\u{1b}[2J", 10, .Failed { reason: "the disk is full" })] }
-    assert receipt_page(none, plain()).ends_with("  nothing was moved.\n\n") && !receipt_page(none, plain()).contains("\u{1b}")
+    let none = Receipt { complete: false, moved_bytes: 0, journal: "", problem: .Some("ichor couldn't write its journal, so it stopped"), lines: [line("/x\u{1b}[2J", 10, .Failed { reason: "the disk is full" })] }
+    assert receipt_page(none, plain()).ends_with("  ichor couldn't write its journal, so it stopped\n\n  nothing was moved.\n\n") && !receipt_page(none, plain()).contains("\u{1b}")
     assert !has_capital(receipt_page(r, plain()))
 }

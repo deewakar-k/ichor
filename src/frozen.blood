@@ -108,3 +108,10 @@ priv fn first_difference(before: Vec<Seen>, after: Vec<Seen>) -> Option<Differen
     }
     best
 }
+
+/// Everything the plan would move, in bytes.
+priv fn bytes_of(plan: Plan) -> u64 {
+    let total: u64 = 0
+    for m in plan.moves { total += m.bytes }
+    total
+}

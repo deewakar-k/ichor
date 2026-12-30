@@ -36,31 +36,68 @@ pub struct Receipt {
     /// True only when every folder moved.
     pub complete: bool,
     pub moved_bytes: u64,
+    /// Names the journal that can undo this. Empty when nothing was tried.
+    pub journal: str,
+    /// Set when the journal couldn't be written, which stops a clean early.
+    pub problem: Option<str>,
     pub lines: Vec<ReceiptLine>,
 }
 
-/// Carries out `plans` in order. One that can't be carried out doesn't stop the next.
+const NO_JOURNAL: str = "ichor couldn't write its journal, so it stopped"
+
+/// Carries out `plans` in order, writing the journal before and after each move. A folder that can't
+/// be moved doesn't stop the next one, but a journal that can't be written stops everything.
 priv fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
-    let lines: Vec<ReceiptLine> = []
-    let moved: u64 = 0
-    let complete = true
+    let journal = Journal { version: JOURNAL_VERSION, id: "${now.ns}", entries: [] }
     for frozen in plans {
-        let bytes: u64 = 0
-        for m in frozen.plan.moves { bytes += m.bytes }
-        let outcome = carry_out_one(frozen, now, home)
-        if outcome is .Moved(_) { moved += bytes } else { complete = false }
-        lines.push(ReceiptLine { path: frozen.target.clone(), bytes, outcome })
+        let id = identity(frozen.target) ?? std.sys.FileId { dev: 0, low: 0 }
+        journal.entries.push(JournalEntry { path: frozen.target.clone(), bytes: bytes_of(frozen.plan), dev: id.dev, inode: id.low, state: .Planned })
     }
-    Receipt { complete: complete && !lines.is_empty(), moved_bytes: moved, lines }
+    let problem: Option<str> = .None
+    let tried = false
+    for i in 0..plans.len() {
+        if problem is .Some(_) {
+            journal.entries[i].state = .Skipped { reason: NO_JOURNAL }
+            continue
+        }
+        if reason_to_skip(plans[i], now, home) is .Some(reason) {
+            journal.entries[i].state = .Skipped { reason }
+            continue
+        }
+        journal.entries[i].state = .Moving
+        if !journal_saved(journal, home) {
+            journal.entries[i].state = .Skipped { reason: NO_JOURNAL }
+            problem = .Some(NO_JOURNAL)
+            continue
+        }
+        tried = true
+        journal.entries[i].state = move_one(plans[i].target, std.sys.FileId { dev: journal.entries[i].dev, low: journal.entries[i].inode })
+        if !journal_saved(journal, home) { problem = .Some("ichor couldn't record its last move, so it stopped. see above for where it is") }
+    }
+    // Folders skipped after the last move are worth recording too, but nothing depends on it.
+    if tried && problem is .None { let _ = journal_saved(journal, home) }
+    let lines = [ReceiptLine { path: e.path.clone(), bytes: e.bytes, outcome: outcome_of(e.state) } for e in journal.entries]
+    let moved: u64 = 0
+    let complete = !lines.is_empty()
+    for line in lines { if line.outcome is .Moved(_) { moved += line.bytes } else { complete = false } }
+    Receipt { complete, moved_bytes: moved, journal: if tried { journal.id } else { "" }, problem, lines }
 }
 
-priv fn carry_out_one(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Outcome needs { std.sys.Fs, Trash } {
-    if !frozen.plan.ready { return .Skipped { reason: frozen.plan.blockers[0].clone() } }
-    if frozen.what_changed(now, home) is .Some(what) { return .Skipped { reason: what } }
-    let .Some(before) = identity(frozen.target) else { return .Skipped { reason: "it couldn't be found" } }
-    // From here on, only what the disk shows counts, not what the trash says.
-    let answer = try Trash.put(frozen.target)
-    let stayed = identity(frozen.target)
+priv fn journal_saved(journal: Journal, home: str) -> bool needs { std.sys.Fs } { (try save_journal(journal, home)).is_ok() }
+
+/// Why `frozen` must not be carried out after all.
+priv fn reason_to_skip(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Option<str> needs { std.sys.Fs } {
+    if !frozen.plan.ready { return .Some(frozen.plan.blockers[0].clone()) }
+    if frozen.what_changed(now, home) is .Some(what) { return .Some(what) }
+    if identity(frozen.target) is .None { return .Some("it couldn't be found") }
+    .None
+}
+
+/// Moves the folder at `path`, which had the serial number `before`. Only what the disk shows
+/// afterwards counts, not what the trash says.
+priv fn move_one(path: str, before: std.sys.FileId) -> JournalState needs { std.sys.Fs, Trash } {
+    let answer = try Trash.put(path)
+    let stayed = identity(path)
     match answer {
         .Err(refused) => {
             if stayed == .Some(before) { return .Failed { reason: refused.reason.clone() } }
@@ -72,6 +109,16 @@ priv fn carry_out_one(frozen: FrozenPlan, now: std.time.Timestamp, home: str) ->
             if identity(landed) != .Some(before) { return .Unclear { reason: "it left its place, but it isn't where the trash said" } }
             .Moved { landed: landed.clone() }
         },
+    }
+}
+
+priv fn outcome_of(state: JournalState) -> Outcome {
+    match state {
+        .Moved { landed } => .Moved { landed: landed.clone() },
+        .Skipped { reason } => .Skipped { reason: reason.clone() },
+        .Failed { reason } => .Failed { reason: reason.clone() },
+        .Unclear { reason } => .Unclear { reason: reason.clone() },
+        .Planned | .Moving => .Unclear { reason: "ichor stopped before finishing" },
     }
 }
 
@@ -90,7 +137,8 @@ priv fn receipt_page(receipt: Receipt, s: Style) -> str {
     for line in receipt.lines {
         let path = std.text.escape_term_hazards(line.path)
         match line.outcome {
-            .Moved { .. } => moved.push((path, human_size(line.bytes))),
+            // Without a record, this page is the only place that says where the folder went.
+            .Moved { landed } => moved.push((path, if receipt.problem is .Some(_) { "${human_size(line.bytes)}, now at ${std.text.escape_term_hazards(landed)}" } else { human_size(line.bytes) })),
             .Skipped { reason } => skipped.push((path, std.text.escape_term_hazards(reason))),
             .Failed { reason } => failed.push((path, std.text.escape_term_hazards(reason))),
             .Unclear { reason } => unclear.push((path, std.text.escape_term_hazards(reason))),
@@ -100,6 +148,7 @@ priv fn receipt_page(receipt: Receipt, s: Style) -> str {
     push_group(mut out, "skipped", skipped, .Warn, s)
     push_group(mut out, "failed, and still where it was", failed, .Warn, s)
     push_group(mut out, "unclear, please look", unclear, .Warn, s)
+    if receipt.problem is .Some(problem) { out.push("\n  ${paint(s, .Warn, problem)}\n") }
     if moved.is_empty() {
         out.push("\n  nothing was moved.\n\n")
     } else {
