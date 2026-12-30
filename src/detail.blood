@@ -64,7 +64,7 @@ pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timesta
         push_fact(mut out, "cost", "a fresh download: internet, and a login for any private packages", s)
         push_strays(mut out, item.path, item.strays, s)
         if !item.contents_checked {
-            out.push("\n  ${paint(s, .Warn, "not checked yet: packages edited by hand.")}\n")
+            out.push("\n  ${paint(s, .Warn, "not checked yet: packages of your own.")}\n")
         }
     }
     if !detail.issues.is_empty() {

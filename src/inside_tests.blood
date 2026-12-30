@@ -8,7 +8,7 @@ priv fn install() needs { std.sys.Fs } fails { std.sys.IoError } {
         std.sys.write_text("/code/app/node_modules/$package/package.json", "{}")?
         std.sys.write_text("/code/app/node_modules/$package/lib/index.js", "x")?
     }
-    for folder in [".bin", ".cache/babel", ".pnpm/react@19.0.0/node_modules/react", ".vite/deps"] { std.sys.Fs.make_dir_all("/code/app/node_modules/$folder")? }
+    for folder in [".bin", ".cache/babel", ".prisma/client", ".pnpm/react@19.0.0/node_modules/react", ".vite/deps"] { std.sys.Fs.make_dir_all("/code/app/node_modules/$folder")? }
     for note in [".package-lock.json", ".yarn-integrity", ".yarn-state.yml", ".modules.yaml"] { std.sys.write_text("/code/app/node_modules/$note", "")? }
     std.sys.Fs.symlink("../react/lib/index.js", "/code/app/node_modules/.bin/react")?
     std.sys.Fs.symlink("/code/my-library", "/code/app/node_modules/my-library")?

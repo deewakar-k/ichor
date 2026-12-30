@@ -9,13 +9,13 @@ pub struct Stray {
 
 /// Names that npm, Yarn, pnpm, Bun and common build tools create beside the packages, plus the
 /// view settings Finder leaves in any folder a person opens.
-const TOOL_NAMES: [str; 11] = [
+const TOOL_NAMES: [str; 12] = [
     ".bin", ".cache", ".package-lock.json", ".yarn-integrity", ".yarn-state.yml", ".modules.yaml",
-    ".pnpm", ".pnpm-workspace-state-v1.json", ".vite", ".vite-temp", ".DS_Store",
+    ".pnpm", ".pnpm-workspace-state-v1.json", ".vite", ".vite-temp", ".prisma", ".DS_Store",
 ]
 
-/// Everything in `modules` that doesn't look like installed packages, in path order. `marked` are
-/// the suspicious names already seen while measuring it.
+/// Everything in `modules` that may be the person's own, in path order. `marked` are the suspicious
+/// names already seen while measuring it.
 priv fn find_strays(modules: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
     for entry in real_folder(modules)?.entries {
@@ -32,6 +32,8 @@ priv fn find_strays(modules: str, marked: Vec<str>) -> Vec<Stray> needs { std.sy
             check_package(path, entry, mut strays)
         }
     }
+    add_saved_in_git(modules, mut strays)
+    for path in find_edits(modules)? { strays.push(Stray { path: path.clone(), reason: "changed after it was installed" }) }
     std.sort.sort_by_key(mut strays) { s => s.path.clone() }
     strays
 }
@@ -43,7 +45,6 @@ priv fn add_saved_in_git(modules: str, mut strays: Vec<Stray>) needs { std.sys.F
     } catch {
         Doubt { reason } => strays.push(Stray { path: modules.clone(), reason: reason.clone() }),
     }
-    std.sort.sort_by_key(mut strays) { s => s.path.clone() }
 }
 
 /// Adds the entry at `path` to `strays` unless it is an installed package or a link to one. A link

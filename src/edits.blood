@@ -1,0 +1,75 @@
+/// Looks for files in installed packages that changed after the package was installed. Read-only.
+///
+/// A download tool writes all of a package's files at almost the same moment: within about one
+/// second in every one of 597 real npm and Bun packages. So a file written well after the rest of
+/// its package was changed by something else.
+namespace ichor
+
+/// Room for a slow disk or connection while one package is being written.
+const INSTALL_SECONDS: i64 = 60
+/// Room for packages that build or download the rest of themselves after they arrive.
+const SETUP_SECONDS: i64 = 600
+
+/// Paths of files in `modules` that were written well after the rest of their package. Folders
+/// that can't be read are skipped here, because measuring already reports them.
+priv fn find_edits(modules: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let edits: Vec<str> = []
+    let _ = real_folder(modules)?
+    let shelves: Vec<str> = [modules.clone()]
+    loop {
+        let shelf = shelves.pop() ?? break
+        for name in folders_in(shelf) {
+            let path = std.path.join(shelf, name)
+            if name.starts_with("@") {
+                for inner in folders_in(path) { check_dates(std.path.join(path, inner), mut shelves, mut edits) }
+            } else if name == ".pnpm" {
+                // pnpm keeps each package in a folder of its own, one level further down.
+                for inner in folders_in(path) { shelves.push("$path/$inner/node_modules") }
+            } else if !name.starts_with(".") {
+                check_dates(path, mut shelves, mut edits)
+            }
+        }
+    }
+    edits.sort()
+    edits
+}
+
+/// Adds the late files of the package at `package` to `edits`. Packages nested inside it have
+/// their own dates, so their shelf is queued instead.
+priv fn check_dates(package: str, mut shelves: Vec<str>, mut edits: Vec<str>) needs { std.sys.Fs } {
+    let files: Vec<(str, i64)> = []
+    let installed: i64 = std.i64.MAX
+    let folders: Vec<str> = [package.clone()]
+    loop {
+        let folder = folders.pop() ?? break
+        for entry in entries_in(folder) {
+            let path = std.path.join(folder, entry.name)
+            if entry.kind == .Dir {
+                if entry.name == "node_modules" { shelves.push(move path) } else { folders.push(move path) }
+            } else if (try regular_file(path)).ok() is .Some(file) {
+                installed = std.num.min(installed, file.changed.ns)
+                // Both dates must be late. A changed permission moves only one of them, and
+                // unpacking an old file moves only the other.
+                files.push((path, std.num.min(file.changed.ns, file.modified.ns)))
+            }
+        }
+    }
+    let allowed = (if sets_itself_up(package) { SETUP_SECONDS } else { INSTALL_SECONDS }) * 1_000_000_000
+    for (path, written) in files { if written - installed > allowed { edits.push(path.clone()) } }
+}
+
+/// Whether the package runs its own setup after it is downloaded.
+priv fn sets_itself_up(package: str) -> bool needs { std.sys.Fs } {
+    if (kind_beside(package, "binding.gyp") catch { Doubt { .. } => .None }) is .Some(_) { return true }
+    try {
+        let scripts = std.json.Cursor.new(read_manifest(package)?).opt_field("scripts")? ?? return false
+        for name in ["preinstall", "install", "postinstall"] { if scripts.opt_field(name)? is .Some(_) { return true } }
+        false
+    } catch { Doubt { .. } | std.json.Bad { .. } => false }
+}
+
+priv fn entries_in(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    try { real_folder(folder)?.entries } catch { std.sys.IoError { .. } | NotDirectory { .. } => [] }
+}
+
+priv fn folders_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in entries_in(folder) if e.kind == .Dir] }
