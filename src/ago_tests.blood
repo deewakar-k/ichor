@@ -1,0 +1,14 @@
+namespace ichor
+
+test "time is told in the largest unit that fits" {
+    let hour: i64 = 3_600_000_000_000
+    let cases: Vec<(i64, str)> = [
+        (0, "under an hour ago"), (hour - 1, "under an hour ago"), (hour, "1 hour ago"), (23 * hour, "23 hours ago"),
+        (24 * hour, "1 day ago"), (47 * hour, "1 day ago"), (48 * hour, "2 days ago"), (147 * 24 * hour, "147 days ago"),
+        (-1, "under an hour ago"), (-2 * hour, "dated in the future"),
+    ]
+    let now = today()
+    for (passed, want) in cases { assert ago(std.time.Timestamp { ns: now.ns - passed }, now) == want }
+    assert ago(std.time.Timestamp { ns: std.i64.MIN }, now).ends_with(" days ago")
+    assert ago(std.time.Timestamp { ns: std.i64.MAX }, std.time.Timestamp { ns: std.i64.MIN }) == "dated in the future"
+}

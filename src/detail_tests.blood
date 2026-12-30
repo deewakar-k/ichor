@@ -30,13 +30,14 @@ test "a near miss suggests every project it could mean" {
 test "the page gives the full path, the proof, the way back and the warning" {
     provide { std.sys.MemFs } {
         let .Some(d) = two_chats()?.project("clients/chat") else { assert false; return }
-        assert d.page(plain()) == """
+        assert d.page(plain(), today()) == """
 
   ichor   clients/chat
 
   node_modules   1.0 KB
   /code/clients/chat/node_modules
 
+  last change   20817 days ago
   proof         clients/chat/package.json
                 clients/chat/yarn.lock
   get it back   yarn install
@@ -55,8 +56,8 @@ test "two tools' lockfiles mean the page doesn't guess a command" {
         add_project("/code/app", 10)?
         std.sys.write_text("/code/app/package-lock.json", "{}")?
         let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-        assert d.page(plain()).contains("  get it back   unclear: lockfiles from more than one tool\n")
-        assert !d.page(plain()).contains("run it in")
+        assert d.page(plain(), today()).contains("  get it back   unclear: lockfiles from more than one tool\n")
+        assert !d.page(plain(), today()).contains("run it in")
     }
 }
 
@@ -70,7 +71,7 @@ test "only this project's problems are shown, and they make it incomplete" {
             let r = report_on("/code")?
             let .Some(bad) = r.project("app") else { assert false; return }
             assert !bad.complete && bad.issues.len() == 1 && bad.issues[0].path == "app/node_modules/locked"
-            let page = bad.page(plain())
+            let page = bad.page(plain(), today())
             assert page.contains("  node_modules   at least 10 bytes\n")
             assert page.contains("  couldn't read\n  app/node_modules/locked   Permission denied\n")
             let .Some(good) = r.project("app2") else { assert false; return }
@@ -83,7 +84,7 @@ test "the scanned folder itself can be shown" {
     provide { std.sys.MemFs } {
         add_project("/code", 10)?
         let .Some(d) = report_on("/code")?.project(".") else { assert false; return }
-        assert d.page(plain()).contains("  /code/node_modules\n") && d.page(plain()).contains("  run it in     /code\n")
+        assert d.page(plain(), today()).contains("  /code/node_modules\n") && d.page(plain(), today()).contains("  run it in     /code\n")
     }
 }
 
@@ -94,7 +95,7 @@ test "hostile names are harmless on the page and exact in JSON" {
         let name = "a\u{1b}[2J\n\u{202e}b"
         add_project("${work.path()}/$name", 10)?
         let .Some(d) = report_on(work.path())?.project(name) else { assert false; return }
-        for text in [d.page(plain()).replace("\n", ""), d.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
+        for text in [d.page(plain(), today()).replace("\n", ""), d.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
         assert std.json.decode<ProjectDetail>(d.to_json_line())?.project.path == name
     }
 }

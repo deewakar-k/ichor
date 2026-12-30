@@ -36,7 +36,7 @@ priv struct Proof { lockfiles: Vec<str>, folder: str }
 /// What proves `folder` is package-manager output.
 priv fn find_proof(folder: str, within: str) -> Proof needs { std.sys.Fs } fails { Doubt } {
     if (std.path.file_name(folder) ?? "") != "node_modules" { fail Doubt { reason: "not named node_modules" } }
-    let _ = real_folder_entries(folder) catch {
+    let _ = real_folder(folder) catch {
         std.sys.IoError { kind, .. } => fail Doubt { reason: "$kind" },
         NotDirectory { kind } => fail Doubt { reason: "expected a folder, found a $kind" },
     }

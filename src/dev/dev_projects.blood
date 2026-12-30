@@ -2,7 +2,7 @@
 namespace ichor.dev_projects
 
 /// Exit status: 0 complete, 1 could not scan, 2 wrong arguments, 3 scanned only in part.
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let folders = [a.clone() for a in args if !a.starts_with("-")]
     let options = [a.clone() for a in args if a.starts_with("-")]
     let json = options.len() == 1 && options[0] == "--json"
@@ -12,7 +12,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio 
     }
     try {
         let report = ichor.report_on(folders[0])?
-        std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }) })?
+        std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }, std.sys.Clock.wall()) })?
         if report.complete { return 0 }
         std.sys.Stdio.eprintln("${count(report.issues.len(), "item")} couldn't be read. Totals cover only what was checked.")
         for issue in report.issues { std.sys.Stdio.eprintln(finding_line(issue)) }
@@ -33,6 +33,6 @@ priv fn finding_line(f: ichor.Finding) -> str { "  ${std.text.escape_term_hazard
 
 priv fn count(n: u64, noun: str) -> str { if n == 1 { "1 $noun" } else { "$n ${noun}s" } }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     run(std.os.args())
 }

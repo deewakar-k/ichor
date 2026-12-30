@@ -10,7 +10,12 @@ pub struct NotRegularFile {
 /// The logical size in bytes of the regular file at `path`. `Fs.stat` describes the entry itself
 /// (`lstat`), so a symlink is refused here rather than followed to its target.
 pub fn regular_file_bytes(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, NotRegularFile } {
+    regular_file(path)?.len
+}
+
+/// Everything the system knows about the regular file at `path`: size, dates and identity.
+priv fn regular_file(path: str) -> std.sys.Stat needs { std.sys.Fs } fails { std.sys.IoError, NotRegularFile } {
     let entry = std.sys.Fs.stat(path)?
     if entry.kind != .File { fail NotRegularFile { kind: entry.kind } }
-    entry.len
+    entry
 }

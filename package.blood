@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     src: "src"
     toolchain: "0.0.27"
-    caps: [.Fs, .Env, .Stdio]
+    caps: [.Fs, .Env, .Stdio, .Clock]
 }

@@ -2,7 +2,7 @@
 namespace ichor.dev_show
 
 /// Exit status: 0 shown, 1 not found or could not scan, 2 wrong arguments, 3 shown but incomplete.
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let words = [a.clone() for a in args if a != "--json"]
     let json = args.len() == words.len() + 1
     if words.len() != 2 || args.len() > 3 || words[0].starts_with("-") || words[1].starts_with("-") {
@@ -15,7 +15,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio 
             print_not_found(report, words[0])
             return 1
         }
-        std.sys.Stdio.write_out(if json { "${detail.to_json_line()}\n" } else { detail.page(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }) })?
+        std.sys.Stdio.write_out(if json { "${detail.to_json_line()}\n" } else { detail.page(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }, std.sys.Clock.wall()) })?
         if detail.complete { 0 } else { 3 }
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -38,6 +38,6 @@ priv fn print_not_found(report: ichor.Report, name: str) needs { std.sys.Stdio }
     if !report.complete { std.sys.Stdio.eprintln("Some folders couldn't be read, so it may be in one of those.") }
 }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     run(std.os.args())
 }

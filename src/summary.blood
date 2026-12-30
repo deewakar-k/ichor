@@ -7,13 +7,13 @@ const NAME_COLUMN_MAX: u64 = 40
 const BAR_WIDTH: u64 = 24
 
 /// `report` for a person to read. Names are never cut short.
-pub fn Report.summary(report: Report, s: Style) -> str {
+pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Dim, std.text.escape_term_hazards(report.root))}\n\n"
     if report.projects.is_empty() {
         out.push("  No dependency folders found here.\n")
         out.push("  ${paint(s, .Dim, "Try a parent folder containing your projects.")}\n")
     } else {
-        push_rows(mut out, report, s)
+        push_rows(mut out, report, s, now)
         let count = report.projects.len()
         let noun = if count == 1 { "project" } else { "projects" }
         let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
@@ -32,7 +32,7 @@ pub fn Report.summary(report: Report, s: Style) -> str {
     out
 }
 
-priv fn push_rows(mut out: str, report: Report, s: Style) {
+priv fn push_rows(mut out: str, report: Report, s: Style, now: std.time.Timestamp) {
     let column = name_column([std.text.escape_term_hazards(p.path) for p in report.projects])
     let widest_size: u64 = 0
     let widest_share: u64 = 0
@@ -47,7 +47,7 @@ priv fn push_rows(mut out: str, report: Report, s: Style) {
         let size = right_aligned(human_size(p.bytes()), widest_size)
         let share = right_aligned(percent(p.bytes(), report.measured_bytes), widest_share)
         let bar = s.bar(filled_part(p.bytes(), largest, BAR_WIDTH), BAR_WIDTH)
-        out.push("   ${paint(s, .Strong, size)}   $bar   ${paint(s, .Dim, share)}")
+        out.push("   ${paint(s, .Strong, size)}   $bar   ${paint(s, .Dim, share)}   ${paint(s, if p.recent(now) { .Warn } else { .Dim }, p.age(now))}")
         if !p.complete() { out.push("   ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }

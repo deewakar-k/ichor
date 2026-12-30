@@ -1,0 +1,17 @@
+/// How long ago something happened, in words.
+namespace ichor
+
+const HOUR_NS: i64 = 3_600_000_000_000
+
+/// The time from `then` to `now`. Counts elapsed time, not calendar days, so no time zone matters.
+pub fn ago(then: std.time.Timestamp, now: std.time.Timestamp) -> str {
+    // Whole hours first, so dates centuries apart can't overflow.
+    let hours = now.ns / HOUR_NS - then.ns / HOUR_NS - (if now.ns % HOUR_NS < then.ns % HOUR_NS { 1 } else { 0 })
+    // A clock that is slightly off can put a fresh change moments into the future.
+    if hours < -1 { return "dated in the future" }
+    if hours < 1 { return "under an hour ago" }
+    if hours == 1 { return "1 hour ago" }
+    if hours < 24 { return "$hours hours ago" }
+    if hours < 48 { return "1 day ago" }
+    "${hours / 24} days ago"
+}

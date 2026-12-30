@@ -12,6 +12,8 @@ pub struct TreeSize {
     pub bytes: u64,
     /// Files and folders that could not be measured, in path order. `bytes` leaves them out.
     pub unmeasured: Vec<Unmeasured>,
+    /// The newest change to anything that was measured.
+    pub changed: std.time.Timestamp,
 }
 
 priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
@@ -22,13 +24,14 @@ priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
 /// leave `dir` or loop. Trouble with `dir` itself fails; trouble below it is recorded.
 pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let root = without_trailing_slashes(dir)
-    let size = TreeSize { bytes: 0, unmeasured: [] }
+    let top = real_folder(root)?
+    let size = TreeSize { bytes: 0, unmeasured: [], changed: top.changed }
     let pending: Vec<str> = []
-    add_entries(root, real_folder_entries(root)?, mut size, mut pending)
+    add_entries(root, top, mut size, mut pending)
     loop {
         let folder = pending.pop() ?? break
         try {
-            add_entries(folder, real_folder_entries(folder)?, mut size, mut pending)
+            add_entries(folder, real_folder(folder)?, mut size, mut pending)
         } catch {
             std.sys.IoError { kind, .. } => size.skip(folder, "$kind"),
             NotDirectory { kind } => size.skip(folder, "changed into a $kind during the scan"),
@@ -38,13 +41,16 @@ pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoEr
     size
 }
 
-/// Adds the files in `entries` to `size` and queues the folders in `pending`.
-priv fn add_entries(folder: str, entries: Vec<std.sys.DirEntry>, mut size: TreeSize, mut pending: Vec<str>) needs { std.sys.Fs } {
-    for entry in entries {
+/// Adds the files in `inside` to `size` and queues its folders in `pending`.
+priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending: Vec<str>) needs { std.sys.Fs } {
+    size.changed = later(size.changed, inside.changed)
+    for entry in inside.entries {
         let path = std.path.join(folder, entry.name)
         match entry.kind {
             .File => try {
-                size.bytes += regular_file_bytes(path)?
+                let file = regular_file(path)?
+                size.bytes += file.len
+                size.changed = later(size.changed, file.modified)
             } catch {
                 std.sys.IoError { kind, .. } => size.skip(path, "$kind"),
                 NotRegularFile { kind } => size.skip(path, "changed into a $kind during the scan"),
@@ -54,3 +60,5 @@ priv fn add_entries(folder: str, entries: Vec<std.sys.DirEntry>, mut size: TreeS
         }
     }
 }
+
+priv fn later(a: std.time.Timestamp, b: std.time.Timestamp) -> std.time.Timestamp { if a.ns >= b.ns { a } else { b } }

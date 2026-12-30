@@ -11,19 +11,19 @@ priv fn add_project(project: str, bytes: u64) needs { std.sys.Fs } fails { std.s
 priv fn look(color: bool) -> ichor.Style { ichor.Style { color, unicode: false } }
 
 test "prints projects by size, a total and the protected folders" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         add_project("/code/experiments/chat", 90)?
         add_project("/code/clients/chat", 500)?
         std.sys.Fs.make_dir_all("/code/photos/node_modules")?
 
         assert run(["/code"]) == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  clients/chat       500 bytes   ========================   85%\n  experiments/chat    90 bytes   ====--------------------   15%\n\n  590 bytes in dependency folders across 2 projects\n\n  not counted\n  photos/node_modules   no package.json beside it\n\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  clients/chat       500 bytes   ========================   85%   under an hour ago\n  experiments/chat    90 bytes   ====--------------------   15%   under an hour ago\n\n  590 bytes in dependency folders across 2 projects\n\n  not counted\n  photos/node_modules   no package.json beside it\n\n"
         assert std.sys.Stdio.Capture.stderr_text()? == ""
     }
 }
 
 test "says so when there is nothing to list" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/code")?
         assert run(["/code"]) == 0
         assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  No dependency folders found here.\n  Try a parent folder containing your projects.\n\n"
@@ -40,19 +40,19 @@ priv layer LockedFolders: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "an incomplete scan marks the project and the total, names what it missed and exits 3" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         add_project("/code/app", 10)?
         std.sys.Fs.make_dir_all("/code/app/node_modules/locked\u{1b}[2J")?
         std.sys.Fs.make_dir_all("/code/locked-work")?
         provide { LockedFolders } { assert run(["/code"]) == 3 }
 
-        assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  app   10 bytes   ========================   100%   incomplete\n\n  at least 10 bytes in dependency folders across 1 project\n\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  app   10 bytes   ========================   100%   unknown   incomplete\n\n  at least 10 bytes in dependency folders across 1 project\n\n"
         assert std.sys.Stdio.Capture.stderr_text()? == "2 items couldn't be read. Totals cover only what was checked.\n  app/node_modules/locked\\x1b[2J: Permission denied\n  locked-work: Permission denied\n"
     }
 }
 
 test "a missing folder exits 1 and the wrong number of arguments exits 2" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         assert run(["/nowhere"]) == 1
         assert run([]) == 2
         assert std.sys.Stdio.Capture.stdout_text()? == ""
@@ -60,7 +60,7 @@ test "a missing folder exits 1 and the wrong number of arguments exits 2" {
 }
 
 test "--json prints one line of JSON whose numbers match the plain report" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         add_project("/code/experiments/chat", 90)?
         add_project("/code/clients/chat", 500)?
         std.sys.Fs.make_dir_all("/code/photos/node_modules")?
@@ -78,12 +78,12 @@ test "--json prints one line of JSON whose numbers match the plain report" {
         let r = std.json.decode<ichor.Report>(json)?
         assert json.ends_with("}\n") && json.lines().len() == 1
         assert r.measured_bytes == 590 && r.projects[0].items[0].bytes == 500 && r.projects[1].items[0].bytes == 90
-        assert r.summary(look(false)) == plain
+        assert r.summary(look(false), std.time.Timestamp { ns: 0 }) == plain
     }
 }
 
 test "--json keeps warnings off stdout and still exits 3 when incomplete" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/code/locked")?
         provide { LockedFolders } { assert run(["/code", "--json"]) == 3 }
         assert !std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?.complete
@@ -92,7 +92,7 @@ test "--json keeps warnings off stdout and still exits 3 when incomplete" {
 }
 
 test "--json prints no JSON when there is no answer, and unknown options are refused" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/code")?
         assert run(["/nowhere", "--json"]) == 1
         assert run(["/code", "--jsno"]) == 2
@@ -103,17 +103,17 @@ test "--json prints no JSON when there is no answer, and unknown options are ref
 }
 
 test "color appears only on a terminal, and never in JSON" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         add_project("/code/app", 10)?
         std.sys.Stdio.Capture.set_tty(true)
         assert run(["/code"]) == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == ichor.report_on("/code")?.summary(look(true))
+        assert std.sys.Stdio.Capture.stdout_text()? == ichor.report_on("/code")?.summary(look(true), std.time.Timestamp { ns: 0 })
         std.sys.Stdio.Capture.clear_stdout()
         assert run(["/code", "--json"]) == 0
         assert !std.sys.Stdio.Capture.stdout_text()?.contains("\u{1b}")
         std.sys.Stdio.Capture.clear_stdout()
         std.sys.Env.Test.set("NO_COLOR", "1")
         assert run(["/code"]) == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == ichor.report_on("/code")?.summary(look(false))
+        assert std.sys.Stdio.Capture.stdout_text()? == ichor.report_on("/code")?.summary(look(false), std.time.Timestamp { ns: 0 })
     }
 }

@@ -45,12 +45,13 @@ pub fn Report.similar(report: Report, path: str) -> Vec<str> {
 pub fn ProjectDetail.to_json_line(detail: ProjectDetail) -> str { harmless_json(std.json.encode(detail)) }
 
 /// `detail` for a person to read.
-pub fn ProjectDetail.page(detail: ProjectDetail, s: Style) -> str {
+pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timestamp) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, std.text.escape_term_hazards(detail.project.path))}\n"
     for item in detail.project.items {
         let least = if item.complete { "" } else { paint(s, .Warn, "at least ") }
         out.push("\n  ${std.path.file_name(item.path) ?? item.path}   $least${paint(s, .Key, human_size(item.bytes))}\n")
         out.push("  ${detail.full_path(item.path)}\n\n")
+        push_fact(mut out, "last change", paint(s, if detail.project.recent(now) { .Warn } else { .Plain }, detail.project.age(now)), s)
         for i in 0..item.evidence.len() {
             push_fact(mut out, if i == 0 { "proof" } else { "" }, std.text.escape_term_hazards(item.evidence[i]), s)
         }

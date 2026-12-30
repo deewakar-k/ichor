@@ -8,6 +8,9 @@ pub struct Project {
     /// The lockfiles that prove the dependency folder, and the folder they are in.
     pub lockfiles: Vec<str>,
     pub lockfile_folder: str,
+    /// The newest change anywhere in the project, or `None` when part of it could not be read.
+    /// Contents of a protected `node_modules` are not looked at.
+    pub changed: Option<std.time.Timestamp>,
 }
 
 /// A folder named `node_modules` that lacked evidence, so it was left out of every total.
@@ -22,27 +25,36 @@ pub struct ProjectScan {
     pub protected: Vec<ProtectedFolder>,
     /// Folders that could not be searched, so projects inside them are missing here.
     pub unsearched: Vec<Unmeasured>,
+    priv changes: Vec<Change>,
+}
+
+/// The newest change directly in one folder, or `None` when something there could not be read.
+priv struct Change {
+    folder: str,
+    newest: Option<std.time.Timestamp>,
 }
 
 priv fn ProjectScan.skip(mut scan: ProjectScan, path: str, reason: str) {
     scan.unsearched.push(Unmeasured { path: path.clone(), reason: reason.clone() })
+    scan.changes.push(Change { folder: path.clone(), newest: .None })
 }
 
 /// Searches `dir` for projects. Trouble with `dir` itself fails; trouble below it is recorded.
 pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let root = without_trailing_slashes(dir)
-    let scan = ProjectScan { projects: [], protected: [], unsearched: [] }
+    let scan = ProjectScan { projects: [], protected: [], unsearched: [], changes: [] }
     let pending: Vec<str> = []
-    search_entries(root, root, real_folder_entries(root)?, mut scan, mut pending)
+    search_entries(root, root, real_folder(root)?, mut scan, mut pending)
     loop {
         let folder = pending.pop() ?? break
         try {
-            search_entries(root, folder, real_folder_entries(folder)?, mut scan, mut pending)
+            search_entries(root, folder, real_folder(folder)?, mut scan, mut pending)
         } catch {
             std.sys.IoError { kind, .. } => scan.skip(folder, "$kind"),
             NotDirectory { kind } => scan.skip(folder, "changed into a $kind during the scan"),
         }
     }
+    for i in 0..scan.projects.len() { scan.projects[i].changed = newest_change(scan.projects[i].path, scan.changes) }
     scan.projects.sort_by { a, b => b.dependencies.bytes.cmp(a.dependencies.bytes).then(a.path.cmp(b.path)) }
     std.sort.sort_by_key(mut scan.protected) { f => f.path.clone() }
     std.sort.sort_by_key(mut scan.unsearched) { u => u.path.clone() }
@@ -51,12 +63,18 @@ pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.s
 
 /// Records `folder`'s `node_modules` and queues its other subfolders. Nothing searches inside a
 /// `node_modules`, so a package in there can never be listed as a project of its own.
-priv fn search_entries(root: str, folder: str, entries: Vec<std.sys.DirEntry>, mut scan: ProjectScan, mut pending: Vec<str>) needs { std.sys.Fs } {
-    for entry in entries {
-        if entry.kind != .Dir { continue }
+priv fn search_entries(root: str, folder: str, inside: Folder, mut scan: ProjectScan, mut pending: Vec<str>) needs { std.sys.Fs } {
+    let newest: Option<std.time.Timestamp> = .Some(inside.changed)
+    for entry in inside.entries {
         let path = std.path.join(folder, entry.name)
+        if entry.kind == .File {
+            let seen = (try regular_file(path)).ok()
+            newest = if newest is .Some(a) && seen is .Some(b) { .Some(later(a, b.modified)) } else { .None }
+        }
+        if entry.kind != .Dir { continue }
         if entry.name == "node_modules" { record_dependencies(root, folder, path, mut scan) } else { pending.push(move path) }
     }
+    scan.changes.push(Change { folder: folder.clone(), newest })
 }
 
 /// Files `modules` under the project it belongs to, or under `protected` when there is any doubt.
@@ -64,10 +82,23 @@ priv fn record_dependencies(root: str, project: str, modules: str, mut scan: Pro
     match check_dependency_folder(modules, root) {
         .Protected { reason } => scan.protected.push(ProtectedFolder { path: modules.clone(), reason: reason.clone() }),
         .Recognized { lockfiles, folder } => try {
-            scan.projects.push(Project { path: project.clone(), dependencies: tree_size(modules)?, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone() })
+            let size = tree_size(modules)?
+            scan.changes.push(Change { folder: modules.clone(), newest: if size.unmeasured.is_empty() { .Some(size.changed) } else { .None } })
+            scan.projects.push(Project { path: project.clone(), dependencies: size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), changed: .None })
         } catch {
             std.sys.IoError { kind, .. } => scan.skip(modules, "$kind"),
             NotDirectory { kind } => scan.skip(modules, "changed into a $kind during the scan"),
         },
     }
+}
+
+/// The newest of `changes` in `project` or below it. One unknown makes the answer unknown.
+priv fn newest_change(project: str, changes: Vec<Change>) -> Option<std.time.Timestamp> {
+    let newest: Option<std.time.Timestamp> = .None
+    for change in changes {
+        if change.folder != project && !change.folder.starts_with("$project/") { continue }
+        let .Some(this) = change.newest else { return .None }
+        newest = if newest is .Some(so_far) { .Some(later(so_far, this)) } else { .Some(this) }
+    }
+    newest
 }

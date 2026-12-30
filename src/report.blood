@@ -22,6 +22,9 @@ pub struct Report {
 @derive(std.Json)
 pub struct ReportProject {
     pub path: str,
+    /// When anything in the project last changed, in UTC. Null when part of it could not be read,
+    /// because then an older date would only be a guess.
+    pub last_changed: Option<str>,
     pub items: Vec<ReportItem>,
 }
 
@@ -55,6 +58,20 @@ pub fn ReportProject.bytes(project: ReportProject) -> u64 {
     total
 }
 
+/// How long ago the project last changed, in words.
+pub fn ReportProject.age(project: ReportProject, now: std.time.Timestamp) -> str {
+    if project.changed() is .Some(then) { ago(then, now) } else { "unknown" }
+}
+
+/// Whether the project changed in the last week. Such a project is probably in use.
+pub fn ReportProject.recent(project: ReportProject, now: std.time.Timestamp) -> bool {
+    if project.changed() is .Some(then) { now.ns / HOUR_NS - then.ns / HOUR_NS < 7 * 24 } else { false }
+}
+
+priv fn ReportProject.changed(project: ReportProject) -> Option<std.time.Timestamp> {
+    if project.last_changed is .Some(text) { (try std.time.parse_rfc3339(text)).ok() } else { .None }
+}
+
 /// Whether every part of the project could be read.
 pub fn ReportProject.complete(project: ReportProject) -> bool {
     for item in project.items { if !item.complete { return false } }
@@ -84,7 +101,7 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
             restore_folder: std.path.relative(dir, project.lockfile_folder),
             contents_checked: false,
         }
-        projects.push(ReportProject { path: std.path.relative(dir, project.path), items: [move item] })
+        projects.push(ReportProject { path: std.path.relative(dir, project.path), last_changed: if project.changed is .Some(t) { .Some(std.time.format_rfc3339(t)) } else { .None }, items: [move item] })
     }
     std.sort.sort_by_key(mut issues) { issue => issue.path.clone() }
     Report {
