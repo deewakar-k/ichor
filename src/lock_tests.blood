@@ -1,0 +1,86 @@
+namespace ichor
+
+const BUSY: str = "another ichor is working right now. try again when it's done"
+
+priv fn lock_answer(home: str) -> str needs { std.sys.Fs } {
+    try {
+        let held = take_lock(home)?
+        std.sys.Fs.close_quiet(move held)
+        "taken"
+    } catch { Locked { reason } => reason.clone() }
+}
+
+test "only one can hold the lock, and it's free again once closed" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-lock")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let home = work.path().clone()
+        let first = take_lock(home)?
+        assert lock_answer(home) == BUSY
+        std.sys.Fs.close_quiet(move first)
+        assert lock_answer(home) == "taken" && lock_answer(home) == "taken"
+        let own = "$home/Library/Application Support/ichor"
+        assert std.sys.Fs.stat(own)?.mode.to_u64() % 512 == 0o700 && std.sys.Fs.stat("$own/lock")?.mode.to_u64() % 512 == 0o600
+    }
+}
+
+test "a link where the lock should be is refused" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-lock")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let own = "${work.path()}/Library/Application Support/ichor"
+        std.sys.Fs.make_dir_all(own)?
+        std.sys.write_text("${work.path()}/precious", "keep me")?
+        std.sys.Fs.symlink("${work.path()}/precious", "$own/lock")?
+        assert lock_answer(work.path()) == NO_JOURNAL
+        assert std.sys.Fs.read_text("${work.path()}/precious")? == "keep me"
+    }
+}
+
+test "a clean and an undo both wait their turn, and nothing moves meanwhile" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert receipt_for("a", false)?.complete
+        make_named("b")?
+        let .Some(p) = freeze_plan("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
+        let held = take_lock("/Users/me")?
+        let r = carry_out([p.clone()], today(), "/Users/me")
+        let undo_said = undone()
+        std.sys.Fs.close_quiet(move held)
+        assert !r.complete && told(r.lines[0]) == "skipped: $BUSY" && r.problem == .Some(BUSY)
+        assert undo_said == "skipped: $BUSY"
+        assert std.sys.Fs.exists(modules_of("b"))? && !std.sys.Fs.exists(modules_of("a"))?
+        assert undone() == "moved to ${modules_of("a")}"
+    }
+}
+
+test "looking and refusing leave nothing behind in the library" {
+    provide { std.sys.MemFs, PretendTrash } {
+        make_named("mine")?
+        std.sys.write_text("/Users/me/code/mine/node_modules/photo.jpg", "x")?
+        let _ = receipt_for("mine", false)?
+        assert last_clean("/Users/me") is .Nothing(_)
+        assert !std.sys.Fs.exists("/Users/me/Library")?
+    }
+}
+
+test "an undo that was planned before another clean is refused" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert receipt_for("a", false)?.complete
+        let .Found { journal } = last_clean("/Users/me") else { assert false; return }
+        assert receipt_for("b", false)?.complete
+        let r = undo(journal, "/Users/me")
+        assert told(r.lines[0]) == "skipped: something else was cleaned in the meantime. look again before undoing"
+        assert !std.sys.Fs.exists(modules_of("a"))?
+    }
+}
+
+test "a clean always counts as the newest, even if the clock jumps back" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert receipt_for("a", false)?.complete
+        make_named("b")?
+        let .Some(p) = freeze_plan("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
+        assert carry_out([p.clone()], std.time.Timestamp { ns: 5 }, "/Users/me").complete
+        assert read_journals("/Users/me").journals.len() == 2
+        assert undone() == "moved to ${modules_of("b")}"
+    }
+}

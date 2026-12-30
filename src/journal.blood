@@ -48,19 +48,25 @@ pub struct JournalList {
     pub unreadable: Vec<str>,
 }
 
-priv fn journal_folder(home: str) -> str { "$home/Library/Application Support/ichor/journal" }
+/// Where ichor keeps everything it writes for itself.
+priv fn ichor_folder(home: str) -> str { "$home/Library/Application Support/ichor" }
+
+priv fn journal_folder(home: str) -> str { "${ichor_folder(home)}/journal" }
+
+/// Makes `folder` if it's missing, so that only the person can open it. A link or a file already
+/// there is refused.
+priv fn make_private_folder(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let above = std.path.parent(folder) ?? "/"
+    if !std.sys.Fs.exists(above)? { std.sys.Fs.make_dir_all(above)? }
+    if !std.sys.Fs.exists(folder)? { std.sys.Fs.create_dir_mode(folder, 0o700)? }
+    if std.sys.Fs.stat(folder)?.kind != .Dir { fail std.sys.io(.NotDir, folder) }
+}
 
 /// Writes `journal` so that it survives losing power, or fails and leaves the old one as it was.
 priv fn save_journal(journal: Journal, home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     let folder = journal_folder(home)
-    let own = std.path.parent(folder) ?? folder.clone()
-    let shared = std.path.parent(own) ?? own.clone()
-    if !std.sys.Fs.exists(shared)? { std.sys.Fs.make_dir_all(shared)? }
-    // 0o700: only the person can open these. A link or a file in their place is refused.
-    for private in [own, folder.clone()] {
-        if !std.sys.Fs.exists(private)? { std.sys.Fs.create_dir_mode(private, 0o700)? }
-        if std.sys.Fs.stat(private)?.kind != .Dir { fail std.sys.io(.NotDir, private) }
-    }
+    make_private_folder(ichor_folder(home))?
+    make_private_folder(folder)?
     std.sys.Fs.write("$folder/${journal.id}.json", std.bytes.of_str(std.json.encode(journal)))?
 }
 
@@ -111,4 +117,16 @@ priv fn settle(mut journal: Journal) needs { std.sys.Fs } {
             }
         }
     }
+}
+
+/// A name for a new journal: the time, or just after the newest one there is, in case the clock was
+/// set back. The newest name is always the last clean.
+priv fn new_journal_id(now: std.time.Timestamp, home: str) -> str needs { std.sys.Fs } {
+    let id = std.num.max(now.ns, 1).to_u64()
+    for entry in entries_in(journal_folder(home)) {
+        let taken = std.num.parse_u64(entry.name.replace(".json", "")) ?? 0
+        // A name far beyond any real date wasn't written by ichor.
+        if taken < std.i64.MAX.to_u64() { id = std.num.max(id, taken + 1) }
+    }
+    "$id"
 }

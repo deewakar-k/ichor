@@ -8,7 +8,7 @@ priv fn undone() -> str needs { std.sys.Fs, Trash } {
     match last_clean("/Users/me") {
         .Nothing { reason } => "nothing: $reason",
         .Found { journal } => {
-            let r = undo(journal.clone(), "/Users/me")
+            let r = undo(journal, "/Users/me")
             std.text.join([told(line) for line in r.lines], "; ")
         },
     }

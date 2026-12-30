@@ -48,10 +48,28 @@ pub struct Receipt {
 
 const NO_JOURNAL: str = "ichor couldn't write its journal, so it stopped"
 
+/// Carries out `plans` while holding the lock.
+priv fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+    // Plans that were never ready are explained without leaving anything behind.
+    let any_ready = false
+    for frozen in plans { if frozen.plan.ready { any_ready = true } }
+    if !any_ready { return carry_out_alone(plans, now, home) }
+    try {
+        let held = take_lock(home)?
+        defer std.sys.Fs.close_quiet(move held)
+        carry_out_alone(plans, now, home)
+    } catch {
+        Locked { reason } => {
+            let lines = [ReceiptLine { path: p.target.clone(), bytes: bytes_of(p.plan), outcome: .Skipped { reason: reason.clone() } } for p in plans]
+            Receipt { complete: false, moved_bytes: 0, journal: "", problem: .Some(reason.clone()), lines }
+        },
+    }
+}
+
 /// Carries out `plans` in order, writing the journal before and after each move. A folder that can't
 /// be moved doesn't stop the next one, but a journal that can't be written stops everything.
-priv fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
-    let journal = Journal { version: JOURNAL_VERSION, id: "${now.ns}", entries: [] }
+priv fn carry_out_alone(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+    let journal = Journal { version: JOURNAL_VERSION, id: new_journal_id(now, home), entries: [] }
     for frozen in plans {
         let id = identity(frozen.target) ?? std.sys.FileId { dev: 0, low: 0 }
         let parent = identity(std.path.parent(frozen.target) ?? "/") ?? std.sys.FileId { dev: 0, low: 0 }

@@ -1,0 +1,20 @@
+/// Lets only one ichor change things at a time.
+namespace ichor
+
+/// Why the lock couldn't be taken, in words.
+priv struct Locked { reason: str }
+
+/// Takes the lock for the person at `home`. It is held until the answer is closed, and macOS lets go
+/// of it by itself if ichor crashes, so a leftover file never locks anyone out.
+priv fn take_lock(home: str) -> std.os.Fd needs { std.sys.Fs } fails { Locked } {
+    let own = ichor_folder(home)
+    let file = try {
+        make_private_folder(own)?
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str("$own/lock"), .ReadWriteCreateNoFollow, 0o600)?
+    } catch { std.sys.IoError { .. } => fail Locked { reason: NO_JOURNAL } }
+    errdefer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.lock(file, .ExclusiveNonBlocking) catch {
+        std.sys.IoError { kind, .. } => fail Locked { reason: if kind == .WouldBlock { "another ichor is working right now. try again when it's done" } else { NO_JOURNAL } },
+    }
+    file
+}

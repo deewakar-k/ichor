@@ -34,9 +34,22 @@ priv fn last_clean(home: str) -> LastClean needs { std.sys.Fs } {
 /// Whether the journal named `a` is newer than `b`. Longer numbers are later ones.
 priv fn later_id(a: str, b: str) -> bool { a.len() > b.len() || (a.len() == b.len() && a > b) }
 
+/// Puts back what the person agreed to in `agreed`, while holding the lock.
+priv fn undo(agreed: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+    let refusal = try {
+        let held = take_lock(home)?
+        defer std.sys.Fs.close_quiet(move held)
+        // The journal is read again, now that nobody else can change it.
+        if last_clean(home) is .Found { journal } && journal.id == agreed.id { return undo_alone(journal.clone(), home) }
+        "something else was cleaned in the meantime. look again before undoing"
+    } catch { Locked { reason } => reason.clone() }
+    let lines = [ReceiptLine { path: e.path.clone(), bytes: e.bytes, outcome: .Skipped { reason: refusal.clone() } } for e in agreed.entries if e.state is .Moved(_)]
+    Receipt { complete: false, moved_bytes: 0, journal: agreed.id.clone(), problem: .Some(refusal), lines }
+}
+
 /// Puts back everything `journal` moved, last one first. `Moved` in the receipt means put back.
 /// What can't be put back stays recorded, so undo can be tried again.
-priv fn undo(move journal: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+priv fn undo_alone(move journal: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
     let lines: Vec<ReceiptLine> = []
     let problem: Option<str> = .None
     settle(mut journal)
