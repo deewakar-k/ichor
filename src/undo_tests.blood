@@ -1,0 +1,175 @@
+/// Cleans with the pretend trash, then takes it all back, or refuses for a good reason.
+namespace ichor
+
+priv fn modules_of(name: str) -> str { "/Users/me/code/$name/node_modules" }
+
+/// What `undo` says about the last clean, one line for each folder.
+priv fn undone() -> str needs { std.sys.Fs, Trash } {
+    match last_clean("/Users/me") {
+        .Nothing { reason } => "nothing: $reason",
+        .Found { journal } => {
+            let r = undo(journal.clone(), "/Users/me")
+            std.text.join([told(line) for line in r.lines], "; ")
+        },
+    }
+}
+
+test "undo puts every folder back, and the project is ready again" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert receipt_for("a b", false)?.complete
+        let before = std.sys.Fs.stat("/Users/me/.Trash/node_modules a")?.inode
+        assert undone() == "moved to ${modules_of("b")}; moved to ${modules_of("a")}"
+        assert std.sys.Fs.stat(modules_of("a"))?.inode == before
+        assert std.sys.Fs.exists("${modules_of("a")}/react/package.json")? && !std.sys.Fs.exists("/Users/me/.Trash/node_modules a")?
+        let .Some(again) = freeze_plan("/Users/me/code", "a", today(), "/Users/me")? else { assert false; return }
+        assert again.plan.ready
+    }
+}
+
+test "a second undo does nothing, and never reaches for an older clean" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert last_clean("/Users/me") is .Nothing { reason: "nothing has been cleaned yet" }
+        assert receipt_for("older", false)?.complete
+        make_named("newer")?
+        let .Some(p) = freeze_plan("/Users/me/code", "newer", today(), "/Users/me")? else { assert false; return }
+        let later = std.time.Timestamp { ns: today().ns + 1 }
+        assert carry_out([p.clone()], later, "/Users/me").complete
+        assert undone() == "moved to ${modules_of("newer")}"
+        assert undone() == "nothing: the last clean was already undone"
+        assert std.sys.Fs.exists("/Users/me/.Trash/node_modules older")? && !std.sys.Fs.exists(modules_of("older"))?
+    }
+}
+
+test "a clean where nothing moved doesn't hide the one before it" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert receipt_for("a", false)?.complete
+        make_named("refused")?
+        let .Some(p) = freeze_plan("/Users/me/code", "refused", today(), "/Users/me")? else { assert false; return }
+        assert !carry_out([p.clone()], std.time.Timestamp { ns: today().ns + 1 }, "/Users/me").complete
+        assert undone() == "moved to ${modules_of("a")}"
+    }
+}
+
+test "undo refuses rather than overwrite, guess or recreate, and can be tried again" {
+    let cases: Vec<(str, str)> = [
+        ("reinstalled", "skipped: there is a new one in its place. the old one is still in the trash"),
+        ("emptied", "skipped: it's no longer in the trash, so ichor can't bring it back"),
+        ("impostor", "skipped: it's no longer in the trash, so ichor can't bring it back"),
+        ("project gone", "skipped: the folder it was in is gone or was replaced. it's still in the trash"),
+        ("project replaced", "skipped: the folder it was in is gone or was replaced. it's still in the trash"),
+        ("folder above linked", "skipped: the folder it was in is gone or was replaced. it's still in the trash"),
+        ("project linked", "skipped: the folder it was in is gone or was replaced. it's still in the trash"),
+    ]
+    for (what, want) in cases {
+        provide { std.sys.MemFs, PretendTrash } {
+            assert receipt_for("a", false)?.complete
+            let app = "/Users/me/code/a"
+            let landed = "/Users/me/.Trash/node_modules a"
+            match what {
+                "reinstalled" => std.sys.Fs.make_dir_all("$app/node_modules/new")?,
+                "emptied" => std.sys.Fs.remove_tree(landed)?,
+                "impostor" => {
+                    std.sys.Fs.rename(landed, "/kept")?
+                    std.sys.Fs.make_dir_all(landed)?
+                },
+                "project gone" => std.sys.Fs.rename(app, "/moved")?,
+                "project replaced" => {
+                    std.sys.Fs.rename(app, "/moved")?
+                    std.sys.Fs.make_dir_all(app)?
+                },
+                "folder above linked" => {
+                    std.sys.Fs.rename("/Users/me/code", "/moved")?
+                    std.sys.Fs.symlink("/moved", "/Users/me/code")?
+                },
+                _ => {
+                    std.sys.Fs.rename(app, "/moved")?
+                    std.sys.Fs.symlink("/moved", app)?
+                },
+            }
+            assert undone() == want
+            if what == "reinstalled" {
+                assert std.sys.Fs.exists("$app/node_modules/new")? && std.sys.Fs.exists(landed)?
+                std.sys.Fs.rename("$app/node_modules", "/aside")?
+                assert undone() == "moved to $app/node_modules"
+            }
+        }
+    }
+}
+
+test "putting back is checked on the disk too, and a race can't overwrite anything" {
+    let cases: Vec<(str, str)> = [
+        ("stuck", "failed: the disk is read-only"), ("fibbed", "failed: the trash said it worked, but nothing moved"),
+        ("raced", "failed: something is already there"),
+    ]
+    for (name, want) in cases {
+        provide { std.sys.MemFs, PretendTrash } {
+            assert receipt_for(name, false)?.complete
+            assert undone() == want
+            assert std.sys.Fs.exists("/Users/me/.Trash/node_modules $name/react/package.json")?
+            if name == "raced" { assert std.sys.Fs.exists("${modules_of(name)}/theirs")? }
+        }
+    }
+}
+
+test "cut the power anywhere in an undo, and trying again finishes it" {
+    for late in [false, true] {
+        let finished = false
+        let cuts: u64 = 0
+        while !finished {
+            assert cuts < 60
+            provide { std.sys.MemFs, PretendTrash } {
+                assert receipt_for("a b", false)?.complete
+                std.sys.write_text("/fuse", "$cuts")?
+                if late { std.sys.write_text("/fuse-late", "")? }
+                provide { Fuse } { provide { PretendTrash } { let _ = undone() } }
+                finished = (std.sys.Fs.read_text("/fuse") ?? "0") != "0"
+                for name in ["a", "b"] { assert std.sys.Fs.exists(modules_of(name))? != std.sys.Fs.exists("/Users/me/.Trash/node_modules $name")? }
+                // The power is back. Whatever was left is put back now, and nothing is lost.
+                let _ = undone()
+                for name in ["a", "b"] { assert std.sys.Fs.exists("${modules_of(name)}/react/package.json")? }
+                assert undone() == "nothing: the last clean was already undone"
+            }
+            cuts += 1
+        }
+        assert cuts > 6
+    }
+}
+
+test "a newer journal that can't be read stops undo from picking an older one" {
+    provide { std.sys.MemFs, PretendTrash } {
+        assert receipt_for("a", false)?.complete
+        std.sys.write_text("${journal_folder("/Users/me")}/${today().ns + 5}.json", "damaged")?
+        assert undone() == "nothing: the latest journal can't be read, so ichor won't guess what to undo"
+        std.sys.Fs.rename("${journal_folder("/Users/me")}/${today().ns + 5}.json", "${journal_folder("/Users/me")}/5.json")?
+        assert undone() == "moved to ${modules_of("a")}"
+    }
+}
+
+test "the undo receipt says where things are" {
+    let r = Receipt {
+        complete: false, moved_bytes: 5_200_000, journal: "1", problem: .None,
+        lines: [
+            line("/Users/me/code/old/node_modules", 5_200_000, .Moved { landed: "/Users/me/code/old/node_modules" }),
+            line("/Users/me/code/b/node_modules", 10, .Skipped { reason: "there is a new one in its place. the old one is still in the trash" }),
+        ],
+    }
+    assert undo_page(r, plain()) == """
+
+  ichor   undo
+
+  put back
+  /Users/me/code/old/node_modules   5.2 MB
+
+  skipped
+  /Users/me/code/b/node_modules   there is a new one in its place. the old one is still in the trash
+
+  5.2 MB is back where it was.
+
+
+"""
+    r.lines = [r.lines[1].clone()]
+    assert undo_page(r, plain()).ends_with("  nothing was put back.\n\n")
+    // A folder of empty files is still a folder that moved.
+    let empty = Receipt { complete: true, moved_bytes: 0, journal: "1", problem: .None, lines: [line("/x", 0, .Moved { landed: "/x" })] }
+    assert undo_page(empty, plain()).ends_with("  0 bytes is back where it was.\n\n") && receipt_page(empty, plain()).contains("  0 bytes moved.")
+}

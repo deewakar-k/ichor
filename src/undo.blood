@@ -1,0 +1,115 @@
+/// Puts folders back where a clean took them from. Never replaces anything, and never undoes more
+/// than the last clean.
+namespace ichor
+
+/// The journal `undo` would work on, or why there is nothing to do.
+pub enum LastClean {
+    Found { journal: Journal },
+    Nothing { reason: str },
+}
+
+/// The last clean that moved anything. Older ones are never offered in its place.
+priv fn last_clean(home: str) -> LastClean needs { std.sys.Fs } {
+    let list = read_journals(home)
+    for found in list.journals {
+        let journal = found.clone()
+        settle(mut journal)
+        for name in list.unreadable {
+            if later_id(name.replace(".json", ""), journal.id) { return .Nothing { reason: "the latest journal can't be read, so ichor won't guess what to undo" } }
+        }
+        let undone = false
+        let unclear = false
+        for entry in journal.entries {
+            if entry.state is .Moved(_) { return .Found { journal } }
+            if entry.state is .Restored { undone = true }
+            if entry.state is .Unclear(_) { unclear = true }
+        }
+        if unclear { return .Nothing { reason: "ichor can't tell where the last clean left things. look in the trash" } }
+        if undone { return .Nothing { reason: "the last clean was already undone" } }
+        // Nothing moved in this one, so the clean before it is the last that did.
+    }
+    .Nothing { reason: if list.unreadable.is_empty() { "nothing has been cleaned yet" } else { "the latest journal can't be read, so ichor won't guess what to undo" } }
+}
+
+/// Whether the journal named `a` is newer than `b`. Longer numbers are later ones.
+priv fn later_id(a: str, b: str) -> bool { a.len() > b.len() || (a.len() == b.len() && a > b) }
+
+/// Puts back everything `journal` moved, last one first. `Moved` in the receipt means put back.
+/// What can't be put back stays recorded, so undo can be tried again.
+priv fn undo(move journal: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+    let lines: Vec<ReceiptLine> = []
+    let problem: Option<str> = .None
+    settle(mut journal)
+    for n in 0..journal.entries.len() {
+        let i = journal.entries.len() - 1 - n
+        let entry = journal.entries[i].clone()
+        let .Moved { landed } = entry.state else { continue }
+        let outcome: Outcome = if problem is .Some(_) {
+            .Skipped { reason: NO_JOURNAL }
+        } else if reason_to_leave(entry, landed) is .Some(reason) {
+            .Skipped { reason }
+        } else {
+            journal.entries[i].state = .Restoring { landed: landed.clone() }
+            if journal_saved(journal, home) {
+                let answer = put_back(entry, landed)
+                journal.entries[i].state = match answer {
+                    .Moved { .. } => .Restored,
+                    .Unclear { reason } => .Unclear { reason: reason.clone() },
+                    _ => .Moved { landed: landed.clone() },
+                }
+                if !journal_saved(journal, home) { problem = .Some("ichor couldn't record its last step, so it stopped") }
+                answer
+            } else {
+                journal.entries[i].state = .Moved { landed: landed.clone() }
+                problem = .Some(NO_JOURNAL)
+                .Skipped { reason: NO_JOURNAL }
+            }
+        }
+        lines.push(ReceiptLine { path: entry.path.clone(), bytes: entry.bytes, outcome })
+    }
+    let back: u64 = 0
+    let complete = !lines.is_empty()
+    for line in lines { if line.outcome is .Moved(_) { back += line.bytes } else { complete = false } }
+    Receipt { complete, moved_bytes: back, journal: journal.id.clone(), problem, lines }
+}
+
+/// Why the folder in `entry` must stay in the trash, at `landed`.
+priv fn reason_to_leave(entry: JournalEntry, landed: str) -> Option<str> needs { std.sys.Fs } {
+    if identity(landed) != .Some(std.sys.FileId { dev: entry.dev, low: entry.inode }) {
+        return .Some("it's no longer in the trash, so ichor can't bring it back")
+    }
+    let parent = std.path.parent(entry.path) ?? "/"
+    let same_parent = identity(parent) == .Some(std.sys.FileId { dev: entry.parent_dev, low: entry.parent_inode })
+    // The same folder reached through a link somewhere above counts as replaced too.
+    if !same_parent || (try std.sys.Fs.resolve(parent)).ok() != .Some(parent) {
+        return .Some("the folder it was in is gone or was replaced. it's still in the trash")
+    }
+    if std.sys.Fs.exists(entry.path) ?? true { return .Some("there is a new one in its place. the old one is still in the trash") }
+    .None
+}
+
+/// Asks the trash for the folder in `entry`, then looks at the disk to see what really happened.
+priv fn put_back(entry: JournalEntry, landed: str) -> Outcome needs { std.sys.Fs, Trash } {
+    let id = Option<std.sys.FileId>.Some(std.sys.FileId { dev: entry.dev, low: entry.inode })
+    let answer = try Trash.take_back(landed, entry.path)
+    if identity(entry.path) == id { return .Moved { landed: entry.path.clone() } }
+    if identity(landed) == id {
+        return .Failed { reason: match answer {
+            .Err(refused) => refused.reason.clone(),
+            .Ok(_) => "the trash said it worked, but nothing moved",
+        } }
+    }
+    .Unclear { reason: "it left the trash, but it isn't in its old place" }
+}
+
+/// The receipt of an undo, for a person to read.
+priv fn undo_page(receipt: Receipt, s: Style) -> str {
+    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "undo")}\n"
+    push_outcomes(mut out, receipt, "put back", "failed, and still in the trash", s)
+    if !moved_any(receipt) {
+        out.push("\n  nothing was put back.\n\n")
+    } else {
+        out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} is back where it was.\n\n")
+    }
+    out
+}

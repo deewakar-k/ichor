@@ -14,6 +14,10 @@ pub enum JournalState {
     Skipped { reason: str },
     Failed { reason: str },
     Unclear { reason: str },
+    /// Written just before putting it back from `landed`.
+    Restoring { landed: str },
+    /// Back where it was.
+    Restored,
 }
 
 @derive(std.Json)
@@ -24,6 +28,9 @@ pub struct JournalEntry {
     /// The folder's disk and serial number, to recognize it again.
     pub dev: u64,
     pub inode: u64,
+    /// The same for the folder it was in, so it only ever goes back into that one.
+    pub parent_dev: u64,
+    pub parent_inode: u64,
     pub state: JournalState,
 }
 
@@ -86,6 +93,15 @@ priv fn settle(mut journal: Journal) needs { std.sys.Fs } {
         let entry = journal.entries[i].clone()
         if entry.state is .Planned {
             journal.entries[i].state = .Skipped { reason: "ichor stopped before it got to this" }
+        } else if entry.state is .Restoring { landed } {
+            let id = Option<std.sys.FileId>.Some(std.sys.FileId { dev: entry.dev, low: entry.inode })
+            journal.entries[i].state = if identity(entry.path) == id {
+                .Restored
+            } else if identity(landed) == id {
+                .Moved { landed: landed.clone() }
+            } else {
+                .Unclear { reason: "ichor stopped while putting it back. look for it in its old place and in the trash" }
+            }
         } else if entry.state is .Moving {
             let still_here = identity(entry.path) == .Some(std.sys.FileId { dev: entry.dev, low: entry.inode })
             journal.entries[i].state = if still_here {

@@ -6,6 +6,9 @@ namespace ichor
 pub service Trash {
     /// Moves the folder at `path` into the trash and answers where it is now.
     fn put(path: str) -> str fails { TrashRefused }
+    /// Moves the folder at `landed` back to `path` in one step. Must refuse, and change nothing,
+    /// when anything at all is already at `path`.
+    fn take_back(landed: str, path: str) fails { TrashRefused }
 }
 
 /// The trash didn't take something, and why.
@@ -51,7 +54,8 @@ priv fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) ->
     let journal = Journal { version: JOURNAL_VERSION, id: "${now.ns}", entries: [] }
     for frozen in plans {
         let id = identity(frozen.target) ?? std.sys.FileId { dev: 0, low: 0 }
-        journal.entries.push(JournalEntry { path: frozen.target.clone(), bytes: bytes_of(frozen.plan), dev: id.dev, inode: id.low, state: .Planned })
+        let parent = identity(std.path.parent(frozen.target) ?? "/") ?? std.sys.FileId { dev: 0, low: 0 }
+        journal.entries.push(JournalEntry { path: frozen.target.clone(), bytes: bytes_of(frozen.plan), dev: id.dev, inode: id.low, parent_dev: parent.dev, parent_inode: parent.low, state: .Planned })
     }
     let problem: Option<str> = .None
     let tried = false
@@ -118,7 +122,8 @@ priv fn outcome_of(state: JournalState) -> Outcome {
         .Skipped { reason } => .Skipped { reason: reason.clone() },
         .Failed { reason } => .Failed { reason: reason.clone() },
         .Unclear { reason } => .Unclear { reason: reason.clone() },
-        .Planned | .Moving => .Unclear { reason: "ichor stopped before finishing" },
+        .Restored => .Moved { landed: "" },
+        .Planned | .Moving | .Restoring(_) => .Unclear { reason: "ichor stopped before finishing" },
     }
 }
 
@@ -130,6 +135,22 @@ priv fn identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
 /// The receipt for a person to read.
 priv fn receipt_page(receipt: Receipt, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "receipt")}\n"
+    push_outcomes(mut out, receipt, "moved to the trash", "failed, and still where it was", s)
+    if !moved_any(receipt) {
+        out.push("\n  nothing was moved.\n\n")
+    } else {
+        out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} moved. you get the space back when you empty the trash.\n\n")
+    }
+    out
+}
+
+priv fn moved_any(receipt: Receipt) -> bool {
+    for line in receipt.lines { if line.outcome is .Moved(_) { return true } }
+    false
+}
+
+/// Every line of `receipt`, grouped by what happened, then any problem that ended it early.
+priv fn push_outcomes(mut out: str, receipt: Receipt, done: str, failure: str, s: Style) {
     let moved: Vec<(str, str)> = []
     let skipped: Vec<(str, str)> = []
     let failed: Vec<(str, str)> = []
@@ -144,17 +165,11 @@ priv fn receipt_page(receipt: Receipt, s: Style) -> str {
             .Unclear { reason } => unclear.push((path, std.text.escape_term_hazards(reason))),
         }
     }
-    push_group(mut out, "moved to the trash", moved, .Dim, s)
+    push_group(mut out, done, moved, .Dim, s)
     push_group(mut out, "skipped", skipped, .Warn, s)
-    push_group(mut out, "failed, and still where it was", failed, .Warn, s)
+    push_group(mut out, failure, failed, .Warn, s)
     push_group(mut out, "unclear, please look", unclear, .Warn, s)
     if receipt.problem is .Some(problem) { out.push("\n  ${paint(s, .Warn, problem)}\n") }
-    if moved.is_empty() {
-        out.push("\n  nothing was moved.\n\n")
-    } else {
-        out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} moved. you get the space back when you empty the trash.\n\n")
-    }
-    out
 }
 
 /// A titled list of paths, each with a note. Prints nothing when there is nothing in it.

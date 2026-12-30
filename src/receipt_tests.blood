@@ -20,6 +20,20 @@ priv layer PretendTrash: Trash needs { std.sys.Fs } {
         if name == "late-error" { fail TrashRefused { reason: "the connection dropped" } }
         landed
     }
+    fn take_back(landed: str, path: str) fails { TrashRefused } {
+        let name = std.path.file_name(std.path.parent(path) ?? "") ?? ""
+        if name == "stuck" { fail TrashRefused { reason: "the disk is read-only" } }
+        if name == "fibbed" { return }
+        try {
+            // Someone else gets there first, after ichor looked.
+            if name == "raced" { std.sys.Fs.make_dir_all("$path/theirs")? }
+            if std.sys.Fs.exists(path)? { fail TrashRefused { reason: "something is already there" } }
+            std.sys.Fs.rename(landed, path)?
+        } catch {
+            std.sys.IoError { .. } => fail TrashRefused { reason: "broken" },
+            _ => ?,
+        }
+    }
 }
 
 /// Makes a ready project of a few bytes called `name`.

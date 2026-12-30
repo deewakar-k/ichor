@@ -59,7 +59,7 @@ priv fn state_of(name: str) -> str needs { std.sys.Fs } {
         if entry.path != "/Users/me/code/$name/node_modules" { continue }
         return match entry.state {
             .Planned => "planned", .Moving => "moving", .Moved { landed } => "moved to $landed",
-            .Skipped { .. } => "didn't move", .Failed { .. } => "didn't move", .Unclear { .. } => "unclear",
+            .Skipped { .. } => "didn't move", .Failed { .. } => "didn't move", .Unclear { .. } => "unclear", .Restoring { .. } => "restoring", .Restored => "restored",
         }
     }
     "not listed"
