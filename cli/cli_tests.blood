@@ -289,3 +289,79 @@ test "names can't send commands to the terminal" {
         } }
     }
 }
+
+/// Refuses every way of changing the disk, so a command that tries fails its test.
+priv layer NoChanges: std.sys.Fs needs { std.sys.Fs } {
+    fn write(path: str, _bytes: Vec<u8>) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, path) }
+    fn remove(path: str) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, path) }
+    fn remove_tree(path: str) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, path) }
+    fn rename(from: str, _to: str) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, from) }
+    fn make_dir_all(path: str) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, path) }
+    fn create_dir_mode(path: str, _mode: u32) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, path) }
+    fn write_all(_fd: std.os.Fd, _bytes: [u8]) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, "") }
+    fn truncate(_fd: std.os.Fd, _len: u64) fails { std.sys.IoError } { fail std.sys.io(.NotPermitted, "") }
+    ..
+}
+
+test "looking works on a disk that can't be written to" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        set_up()?
+        provide { NoChanges } { provide { PretendTrash } {
+            for command in ["/Users/me/code", "show app /Users/me/code", "plan app /Users/me/code"] {
+                assert say(command, "")?.0 == 0 && say("$command --json", "")?.0 == 0
+            }
+        } }
+    }
+}
+
+test "programs get only JSON on stdout, or nothing at all" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        set_up()?
+        std.sys.Fs.make_dir_all("/Users/me/code/locked")?
+        provide { Locked } { provide { PretendTrash } {
+            assert say("/Users/me/code --json", "")?.0 == 3
+            let json = std.sys.Stdio.Capture.stdout_text()?
+            assert json.lines().len() == 1 && !std.json.decode<ichor.Report>(json)?.complete
+            assert std.sys.Stdio.Capture.stderr_text()?.starts_with("1 item couldn't be read.")
+            for command in ["/nowhere --json", "show nope /Users/me/code --json", "plan nope /Users/me/code --json", "a b --json"] {
+                assert say(command, "")?.0 != 0 && std.sys.Stdio.Capture.stdout_text()? == ""
+            }
+        } }
+    }
+}
+
+test "color appears only on a terminal, and never in JSON" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        set_up()?
+        for command in ["/Users/me/code", "show app /Users/me/code", "plan app /Users/me/code"] {
+            std.sys.Env.Test.set("NO_COLOR", "")
+            std.sys.Stdio.Capture.set_tty(true)
+            assert say(command, "")?.1.contains("\u{1b}[") && !say("$command --json", "")?.1.contains("\u{1b}")
+            std.sys.Stdio.Capture.set_tty(false)
+            assert !say(command, "")?.1.contains("\u{1b}")
+            std.sys.Stdio.Capture.set_tty(true)
+            std.sys.Env.Test.set("NO_COLOR", "1")
+            assert !say(command, "")?.1.contains("\u{1b}")
+        }
+    }
+}
+
+/// Adds a file to the project while ichor waits for an answer.
+priv layer Meddler: std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let _ = try std.sys.write_text("$APP/react/new.js", "x")
+        std.sys.Stdio.read_in(mut into)?
+    }
+    ..
+}
+
+test "a change made while ichor waits for the answer stops the clean" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        set_up()?
+        provide { Meddler } {
+            let (status, out) = say("clean app /Users/me/code", "move\n")?
+            assert status == 1 && out.contains("app/node_modules/react/new.js is new") && out.contains("  nothing was moved.\n")
+        }
+        assert std.sys.Fs.exists("$APP/react/new.js")?
+    }
+}
