@@ -1,0 +1,142 @@
+/// The trash here is a folder in memory, and it can misbehave in every way a real one might.
+namespace ichor
+
+/// How the pretend trash treats a project depends on the project's name.
+priv layer PretendTrash: Trash needs { std.sys.Fs } {
+    fn put(path: str) -> str fails { TrashRefused } {
+        let name = std.path.file_name(std.path.parent(path) ?? "") ?? ""
+        let landed = "/Users/me/.Trash/node_modules $name"
+        if name == "refused" { fail TrashRefused { reason: "the disk is full" } }
+        if name == "lied" { return landed }
+        try {
+            std.sys.Fs.make_dir_all("/Users/me/.Trash")?
+            std.sys.Fs.rename(path, landed)?
+            if name == "wrong-place" { return "/Users/me/.Trash/somewhere" }
+            if name == "copied" {
+                std.sys.Fs.rename(landed, "/elsewhere")?
+                std.sys.Fs.make_dir_all(landed)?
+            }
+        } catch { std.sys.IoError { .. } => fail TrashRefused { reason: "broken" } }
+        if name == "late-error" { fail TrashRefused { reason: "the connection dropped" } }
+        landed
+    }
+}
+
+/// Makes a ready project of a few bytes called `name`.
+priv fn make_named(name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let app = "/Users/me/code/$name"
+    std.sys.Fs.make_dir_all("$app/node_modules/react")?
+    std.sys.write_text("$app/package.json", "{}")?
+    std.sys.write_text("$app/package-lock.json", "{\"packages\":{\"node_modules/react\":{}}}")?
+    std.sys.write_text("$app/node_modules/react/package.json", "{}")?
+}
+
+/// Plans every project in `names`, runs `meddle` in between, and carries the plans out.
+priv fn receipt_for(names: str, meddle: bool) -> Receipt needs { std.sys.Fs, Trash } fails { std.sys.IoError, NotDirectory } {
+    let plans: Vec<FrozenPlan> = []
+    for name in names.split(" ") {
+        std.sys.Fs.make_dir_all("/Users/me/code")?
+        if !std.sys.Fs.exists("/Users/me/code/$name")? { make_named(name)? }
+    }
+    for name in names.split(" ") {
+        if freeze_plan("/Users/me/code", name, today(), "/Users/me")? is .Some(p) { plans.push(p.clone()) }
+    }
+    if meddle { std.sys.write_text("/Users/me/code/changed/node_modules/react/new.js", "x")? }
+    carry_out(plans, today(), "/Users/me")
+}
+
+priv fn told(line: ReceiptLine) -> str {
+    match line.outcome {
+        .Moved { landed } => "moved to $landed",
+        .Skipped { reason } => "skipped: $reason",
+        .Failed { reason } => "failed: $reason",
+        .Unclear { reason } => "unclear: $reason",
+    }
+}
+
+test "a moved folder is gone from its place and really in the trash" {
+    provide { std.sys.MemFs, PretendTrash } {
+        let r = receipt_for("app", false)?
+        assert r.complete && r.moved_bytes == 2 && r.lines.len() == 1
+        assert r.lines[0].path == "/Users/me/code/app/node_modules"
+        assert told(r.lines[0]) == "moved to /Users/me/.Trash/node_modules app"
+        assert !std.sys.Fs.exists("/Users/me/code/app/node_modules")?
+        assert std.sys.Fs.exists("/Users/me/.Trash/node_modules app/react/package.json")?
+        assert std.sys.Fs.exists("/Users/me/code/app/package.json")?
+    }
+}
+
+test "the trash is never simply believed" {
+    let cases: Vec<(str, str)> = [
+        ("refused", "failed: the disk is full"), ("lied", "failed: the trash said it worked, but nothing moved"),
+        ("late-error", "unclear: it left its place, but the trash reported a problem: the connection dropped"),
+        ("wrong-place", "unclear: it left its place, but it isn't where the trash said"),
+        ("copied", "unclear: it left its place, but it isn't where the trash said"),
+    ]
+    for (name, want) in cases {
+        provide { std.sys.MemFs, PretendTrash } {
+            let r = receipt_for(name, false)?
+            assert told(r.lines[0]) == want
+            assert !r.complete && r.moved_bytes == 0
+        }
+    }
+}
+
+test "one problem doesn't stop the rest, and only confirmed moves are counted" {
+    provide { std.sys.MemFs, PretendTrash } {
+        let r = receipt_for("first refused changed app app", true)?
+        let all = [told(line) for line in r.lines]
+        assert all[0].starts_with("moved") && all[1].starts_with("failed") && all[3].starts_with("moved")
+        assert all[2] == "skipped: changed/node_modules/react/new.js is new"
+        assert all[4] == "skipped: app/node_modules is gone"
+        assert !r.complete && r.moved_bytes == 4
+        assert std.sys.Fs.exists("/Users/me/code/changed/node_modules/react/new.js")?
+    }
+}
+
+test "a plan that was never ready is skipped with its reason" {
+    provide { std.sys.MemFs, PretendTrash } {
+        make_named("mine")?
+        std.sys.write_text("/Users/me/code/mine/node_modules/photo.jpg", "x")?
+        let r = receipt_for("mine", false)?
+        assert told(r.lines[0]) == "skipped: 1 thing inside may be yours"
+        assert std.sys.Fs.exists("/Users/me/code/mine/node_modules/photo.jpg")?
+    }
+}
+
+priv fn line(path: str, bytes: u64, move outcome: Outcome) -> ReceiptLine { ReceiptLine { path: path.clone(), bytes, outcome } }
+
+test "the receipt groups everything and explains the space" {
+    let r = Receipt {
+        complete: false, moved_bytes: 5_200_000,
+        lines: [
+            line("/Users/me/code/old/node_modules", 5_200_000, .Moved { landed: "/Users/me/.Trash/node_modules" }),
+            line("/Users/me/code/b/node_modules", 10, .Skipped { reason: "b/node_modules/new.js is new" }),
+            line("/Users/me/code/c/node_modules", 10, .Failed { reason: "the disk is full" }),
+            line("/Users/me/code/d/node_modules", 10, .Unclear { reason: "it isn't where the trash said" }),
+        ],
+    }
+    assert receipt_page(r, plain()) == """
+
+  ichor   receipt
+
+  moved to the trash
+  /Users/me/code/old/node_modules   5.2 MB
+
+  skipped
+  /Users/me/code/b/node_modules   b/node_modules/new.js is new
+
+  failed, and still where it was
+  /Users/me/code/c/node_modules   the disk is full
+
+  unclear, please look
+  /Users/me/code/d/node_modules   it isn't where the trash said
+
+  5.2 MB moved. you get the space back when you empty the trash.
+
+
+"""
+    let none = Receipt { complete: false, moved_bytes: 0, lines: [line("/x\u{1b}[2J", 10, .Failed { reason: "the disk is full" })] }
+    assert receipt_page(none, plain()).ends_with("  nothing was moved.\n\n") && !receipt_page(none, plain()).contains("\u{1b}")
+    assert !has_capital(receipt_page(r, plain()))
+}

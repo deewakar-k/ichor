@@ -1,0 +1,116 @@
+/// Carries out frozen plans and reports honestly on each one. The trash itself is a service, so
+/// tests use a pretend one. No real one exists yet.
+namespace ichor
+
+/// Somewhere folders can be put and later taken back from.
+pub service Trash {
+    /// Moves the folder at `path` into the trash and answers where it is now.
+    fn put(path: str) -> str fails { TrashRefused }
+}
+
+/// The trash didn't take something, and why.
+pub struct TrashRefused { pub reason: str }
+
+@derive(std.Json)
+pub enum Outcome {
+    /// It left its place, and the same folder was found at `landed`.
+    Moved { landed: str },
+    /// ichor didn't try.
+    Skipped { reason: str },
+    /// The trash refused, and the same folder is still where it was.
+    Failed { reason: str },
+    /// Neither can be confirmed, so a person has to look.
+    Unclear { reason: str },
+}
+
+@derive(std.Json)
+pub struct ReceiptLine {
+    /// Where the folder was, from the root of the disk.
+    pub path: str,
+    pub bytes: u64,
+    pub outcome: Outcome,
+}
+
+@derive(std.Json)
+pub struct Receipt {
+    /// True only when every folder moved.
+    pub complete: bool,
+    pub moved_bytes: u64,
+    pub lines: Vec<ReceiptLine>,
+}
+
+/// Carries out `plans` in order. One that can't be carried out doesn't stop the next.
+priv fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+    let lines: Vec<ReceiptLine> = []
+    let moved: u64 = 0
+    let complete = true
+    for frozen in plans {
+        let bytes: u64 = 0
+        for m in frozen.plan.moves { bytes += m.bytes }
+        let outcome = carry_out_one(frozen, now, home)
+        if outcome is .Moved(_) { moved += bytes } else { complete = false }
+        lines.push(ReceiptLine { path: frozen.target.clone(), bytes, outcome })
+    }
+    Receipt { complete: complete && !lines.is_empty(), moved_bytes: moved, lines }
+}
+
+priv fn carry_out_one(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Outcome needs { std.sys.Fs, Trash } {
+    if !frozen.plan.ready { return .Skipped { reason: frozen.plan.blockers[0].clone() } }
+    if frozen.what_changed(now, home) is .Some(what) { return .Skipped { reason: what } }
+    let .Some(before) = identity(frozen.target) else { return .Skipped { reason: "it couldn't be found" } }
+    // From here on, only what the disk shows counts, not what the trash says.
+    let answer = try Trash.put(frozen.target)
+    let stayed = identity(frozen.target)
+    match answer {
+        .Err(refused) => {
+            if stayed == .Some(before) { return .Failed { reason: refused.reason.clone() } }
+            .Unclear { reason: "it left its place, but the trash reported a problem: ${refused.reason}" }
+        },
+        .Ok(landed) => {
+            if stayed == .Some(before) { return .Failed { reason: "the trash said it worked, but nothing moved" } }
+            if stayed is .Some(_) { return .Unclear { reason: "something else is in its place now" } }
+            if identity(landed) != .Some(before) { return .Unclear { reason: "it left its place, but it isn't where the trash said" } }
+            .Moved { landed: landed.clone() }
+        },
+    }
+}
+
+/// The disk and serial number of what is at `path`, or `None` when nothing can be seen there.
+priv fn identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
+    (try std.sys.Fs.stat(path)).ok()?.file_id()
+}
+
+/// The receipt for a person to read.
+priv fn receipt_page(receipt: Receipt, s: Style) -> str {
+    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "receipt")}\n"
+    let moved: Vec<(str, str)> = []
+    let skipped: Vec<(str, str)> = []
+    let failed: Vec<(str, str)> = []
+    let unclear: Vec<(str, str)> = []
+    for line in receipt.lines {
+        let path = std.text.escape_term_hazards(line.path)
+        match line.outcome {
+            .Moved { .. } => moved.push((path, human_size(line.bytes))),
+            .Skipped { reason } => skipped.push((path, std.text.escape_term_hazards(reason))),
+            .Failed { reason } => failed.push((path, std.text.escape_term_hazards(reason))),
+            .Unclear { reason } => unclear.push((path, std.text.escape_term_hazards(reason))),
+        }
+    }
+    push_group(mut out, "moved to the trash", moved, .Dim, s)
+    push_group(mut out, "skipped", skipped, .Warn, s)
+    push_group(mut out, "failed, and still where it was", failed, .Warn, s)
+    push_group(mut out, "unclear, please look", unclear, .Warn, s)
+    if moved.is_empty() {
+        out.push("\n  nothing was moved.\n\n")
+    } else {
+        out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} moved. you get the space back when you empty the trash.\n\n")
+    }
+    out
+}
+
+/// A titled list of paths, each with a note. Prints nothing when there is nothing in it.
+priv fn push_group(mut out: str, title: str, lines: Vec<(str, str)>, ink: Ink, s: Style) {
+    if lines.is_empty() { return }
+    out.push("\n  ${paint(s, ink, title)}\n")
+    for (path, note) in lines { out.push("  $path   ${paint(s, .Dim, note)}\n") }
+}

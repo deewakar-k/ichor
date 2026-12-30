@@ -40,7 +40,7 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
     let moves: Vec<PlannedMove> = []
     for item in project.items {
         let target = std.path.normalize(std.path.join(detail.root, item.path))
-        if risky_place(detail.root, target, home) is .Some(reason) { blockers.push(reason) }
+        if risky_place(target, home) is .Some(reason) { blockers.push(reason) }
         if item.contents.others > 0 { blockers.push("it holds something that isn't a file, a folder or a link") }
         if !item.strays.is_empty() { blockers.push("${counted(item.strays.len(), "thing")} inside may be yours") }
         if !item.contents_checked { blockers.push("ichor couldn't check everything inside for files of your own") }

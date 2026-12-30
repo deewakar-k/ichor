@@ -7,13 +7,10 @@ namespace ichor
 /// Where macOS keeps temporary folders. Each is shared, so only folders inside it are allowed.
 const TEMPORARY: [str; 2] = ["/private/tmp", "/private/var/folders"]
 
-/// Why nothing at `target` may be moved, or `None` when the place is fine. All three are real
-/// locations, with no links left in them. `root` is the folder the person scanned.
-priv fn risky_place(root: str, target: str, home: str) -> Option<str> {
+/// Why nothing at `target` may be moved, or `None` when the place is fine. Both are real
+/// locations, with no links left in them. How much was scanned doesn't matter, only what would move.
+priv fn risky_place(target: str, home: str) -> Option<str> {
     if !home.starts_with("/") || home == "/" { return .Some("it isn't clear where your home folder is") }
-    if root == "/" || same_path(root, home) || path_inside(home, root) is .Some(_) {
-        return .Some("you scanned your whole home folder or more. scan a folder of projects instead")
-    }
     let .Some(rest) = path_inside(target, home) else {
         for folder in TEMPORARY {
             if path_inside(target, folder) is .Some(rest) && rest.contains("/") { return .None }
@@ -34,8 +31,6 @@ priv fn path_inside(path: str, folder: str) -> Option<str> {
     let start = "${std.text.ascii_lower_str(folder)}/"
     if low.starts_with(start) && low.len() > start.len() { .Some(low[start.len()..low.len()].clone()) } else { .None }
 }
-
-priv fn same_path(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
 
 /// The real location of the person's home folder, or empty when that isn't clear.
 pub fn home_folder() -> str needs { std.sys.Env, std.sys.Fs } {
