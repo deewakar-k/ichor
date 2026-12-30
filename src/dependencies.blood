@@ -1,0 +1,77 @@
+/// Decides whether a folder is a real dependency folder, from the project around it. Read-only.
+namespace ichor
+
+/// What the evidence says about one folder.
+@derive(Eq, Show)
+pub enum DependencyCheck {
+    /// Package-manager output. `lockfile` is the file that proves a package manager made it.
+    Recognized { lockfile: str },
+    /// Not enough evidence, so Ichor must leave it alone.
+    Protected { reason: str },
+}
+
+/// Files that npm, Yarn, pnpm and Bun write beside a `node_modules` they installed.
+const LOCKFILES: [str; 6] = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"]
+
+/// Real manifests are a few kilobytes. Anything past this is not worth loading into memory.
+const MANIFEST_MAX_BYTES: u64 = 1_048_576
+
+/// A reason not to trust the folder. Raising one ends the check.
+priv struct Doubt { reason: str }
+
+/// Checks the folder at `path`. Any doubt, including a failed read, answers `Protected`. Evidence
+/// is looked for beside it, then in workspaces above it, but never above `within`.
+pub fn check_dependency_folder(path: str, within: str) -> DependencyCheck needs { std.sys.Fs } {
+    try {
+        .Recognized { lockfile: find_proof(without_trailing_slashes(path), without_trailing_slashes(within))? }
+    } catch {
+        Doubt { reason } => .Protected { reason: reason.clone() },
+    }
+}
+
+/// The lockfile that proves `folder` is package-manager output.
+priv fn find_proof(folder: str, within: str) -> str needs { std.sys.Fs } fails { Doubt } {
+    if (std.path.file_name(folder) ?? "") != "node_modules" { fail Doubt { reason: "not named node_modules" } }
+    let _ = real_folder_entries(folder) catch {
+        std.sys.IoError { kind, .. } => fail Doubt { reason: "$kind" },
+        NotDirectory { kind } => fail Doubt { reason: "expected a folder, found a $kind" },
+    }
+    let project = std.path.parent(folder) ?? ""
+    let _ = read_manifest(project)?
+    lockfile_beside(project)? ?? find_workspace_lockfile(project, within)?
+}
+
+/// The first known lockfile in `project`, or `None` when it has none.
+priv fn lockfile_beside(project: str) -> Option<str> needs { std.sys.Fs } fails { Doubt } {
+    for name in LOCKFILES {
+        if kind_beside(project, name)? == .Some(.File) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+/// The contents of `project`'s `package.json`, once proven to be a regular file holding one JSON object.
+priv fn read_manifest(project: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Doubt } {
+    match kind_beside(project, "package.json")? {
+        .None => fail Doubt { reason: "no package.json beside it" },
+        .Some(.File) => {},
+        .Some(kind) => fail Doubt { reason: "package.json is a $kind" },
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(project, "package.json"), MANIFEST_MAX_BYTES) catch {
+        std.sys.IoError { kind, .. } => fail Doubt { reason: "couldn't read package.json: $kind" },
+    }
+    let is_object = try { std.json.Doc.parse_bytes(bytes)?.root().kind() == .Object } catch { std.json.Bad { .. } => false }
+    if !is_object { fail Doubt { reason: "package.json is not a valid manifest" } }
+    bytes
+}
+
+/// What stands at `name` in `project`: `None` when nothing does, and doubt when we can't tell.
+priv fn kind_beside(project: str, name: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { Doubt } {
+    try {
+        .Some(std.sys.Fs.stat(std.path.join(project, name))?.kind)
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind != .NotFound { fail Doubt { reason: "couldn't check $name: $kind" } }
+            .None
+        },
+    }
+}

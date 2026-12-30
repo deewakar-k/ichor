@@ -1,0 +1,23 @@
+/// The harness prints the verdict and the evidence behind it.
+namespace ichor.dev_deps
+
+test "prints the evidence for a real dependency folder and the reason for a protected one" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/app/node_modules")?
+        std.sys.Fs.make_dir_all("/photos/node_modules")?
+        std.sys.write_text("/app/package.json", "{}")?
+        std.sys.write_text("/app/yarn.lock", "")?
+
+        assert run(["/app/node_modules"]) == 0
+        assert run(["/photos/node_modules"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "dependency folder: found package.json and yarn.lock beside it\nprotected: no package.json beside it\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "the wrong number of arguments exits 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run([]) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}

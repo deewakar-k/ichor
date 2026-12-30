@@ -1,0 +1,128 @@
+/// Each test builds one small project, then checks the folder at `/app/node_modules` or a lookalike.
+namespace ichor
+
+priv fn verdict(path: str) -> str needs { std.sys.Fs } {
+    match check_dependency_folder(path, path) {
+        .Recognized { lockfile } => "recognized by $lockfile",
+        .Protected { reason } => "protected: $reason",
+    }
+}
+
+/// A project with a package, a manifest and no lockfile yet.
+priv fn make_app(manifest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/app/node_modules/react")?
+    std.sys.write_text("/app/node_modules/react/index.js", "x")?
+    std.sys.write_text("/app/package.json", manifest)?
+}
+
+test "a manifest and a lockfile recognize node_modules" {
+    for lockfile in ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"] {
+        provide { std.sys.MemFs } {
+            make_app("{\"name\": \"app\"}")?
+            std.sys.write_text("/app/$lockfile", "")?
+            assert verdict("/app/node_modules") == "recognized by $lockfile"
+            assert verdict("/app/node_modules/") == "recognized by $lockfile"
+        }
+    }
+}
+
+test "the same project on a real disk is recognized" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-deps")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        std.sys.Fs.make_dir_all(work.join("node_modules")?)?
+        std.sys.write_text(work.join("package.json")?, "{\"name\": \"app\"}")?
+        std.sys.write_text(work.join("yarn.lock")?, "")?
+        assert verdict(work.join("node_modules")?) == "recognized by yarn.lock"
+    }
+}
+
+test "the name alone is not evidence" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/photos/node_modules")?
+        std.sys.write_text("/photos/node_modules/wedding.jpg", "irreplaceable")?
+        assert verdict("/photos/node_modules") == "protected: no package.json beside it"
+    }
+}
+
+test "a manifest without a lockfile is not enough" {
+    provide { std.sys.MemFs } {
+        make_app("{\"name\": \"app\"}")?
+        assert verdict("/app/node_modules") == "protected: no lockfile beside it"
+    }
+}
+
+test "a manifest must be a JSON object" {
+    for bad in ["abc", "", "[]", "\"app\"", "{\"name\": \"app\"", "{} extra"] {
+        provide { std.sys.MemFs } {
+            make_app(bad)?
+            std.sys.write_text("/app/yarn.lock", "")?
+            assert verdict("/app/node_modules") == "protected: package.json is not a valid manifest"
+        }
+    }
+}
+
+test "an enormous manifest is not loaded" {
+    provide { std.sys.MemFs } {
+        make_app("{}")?
+        std.sys.write_text("/app/yarn.lock", "")?
+        std.sys.Fs.write("/app/package.json", Vec.filled(1_048_577, 32))?
+        assert verdict("/app/node_modules").starts_with("protected: couldn't read package.json")
+    }
+}
+
+test "a differently named folder is protected even inside a real project" {
+    provide { std.sys.MemFs } {
+        make_app("{}")?
+        std.sys.write_text("/app/yarn.lock", "")?
+        for name in ["src", "node_modules_backup", "Node_Modules"] {
+            std.sys.Fs.make_dir_all("/app/$name")?
+            assert verdict("/app/$name") == "protected: not named node_modules"
+        }
+    }
+}
+
+test "links never count as the folder, the manifest or the lockfile" {
+    provide { std.sys.MemFs } {
+        make_app("{}")?
+        std.sys.write_text("/app/yarn.lock", "")?
+        std.sys.Fs.make_dir_all("/linked")?
+        std.sys.Fs.symlink("/app/node_modules", "/linked/node_modules")?
+        assert verdict("/linked/node_modules") == "protected: expected a folder, found a symlink"
+
+        std.sys.Fs.make_dir_all("/borrowed/node_modules")?
+        std.sys.Fs.symlink("/app/package.json", "/borrowed/package.json")?
+        std.sys.write_text("/borrowed/yarn.lock", "")?
+        assert verdict("/borrowed/node_modules") == "protected: package.json is a symlink"
+
+        std.sys.Fs.make_dir_all("/fake-lock/node_modules")?
+        std.sys.write_text("/fake-lock/package.json", "{}")?
+        std.sys.Fs.symlink("/app/yarn.lock", "/fake-lock/yarn.lock")?
+        assert verdict("/fake-lock/node_modules") == "protected: no lockfile beside it"
+    }
+}
+
+test "a missing folder is protected" {
+    provide { std.sys.MemFs } {
+        assert verdict("/nowhere/node_modules") == "protected: No such file or directory"
+    }
+}
+
+/// Refuses to describe one file, as a locked disk or a permission problem would.
+priv layer UnreadableManifest: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path == "/app/package.json" { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+test "evidence that cannot be read is doubt, so the folder is protected" {
+    provide { std.sys.MemFs } {
+        make_app("{}")?
+        std.sys.write_text("/app/yarn.lock", "")?
+        provide { UnreadableManifest } {
+            assert verdict("/app/node_modules") == "protected: couldn't check package.json: Permission denied"
+        }
+    }
+}

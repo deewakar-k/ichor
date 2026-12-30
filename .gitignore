@@ -1,0 +1,6 @@
+.blood/
+/build/
+
+# Working notes stay on this machine.
+/docs/
+/CHECKPOINT.md

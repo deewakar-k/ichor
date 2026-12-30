@@ -1,0 +1,10 @@
+namespace ichor
+
+test "sizes are written for people, in units of 1000" {
+    let cases: Vec<(u64, str)> = [
+        (0, "0 bytes"), (1, "1 byte"), (999, "999 bytes"), (1000, "1.0 KB"), (1049, "1.0 KB"), (1050, "1.1 KB"),
+        (5_200_000, "5.2 MB"), (999_949, "999.9 KB"), (999_950, "1.0 MB"), (8_400_000_000, "8.4 GB"),
+        (999_999_999_999, "1.0 TB"), (std.u64.MAX, "18446744.1 TB"),
+    ]
+    for (bytes, want) in cases { assert human_size(bytes) == want }
+}

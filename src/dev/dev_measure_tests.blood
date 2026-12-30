@@ -1,0 +1,38 @@
+/// The harness turns a measurement into stdout, stderr and an exit status.
+namespace ichor.dev_measure
+
+test "prints the size on stdout and exits 0" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/abc.txt", "abc")?
+
+        assert run(["/abc.txt"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "3 bytes\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "explains a missing file on stderr and exits 1" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run(["/missing.txt"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "cannot measure: No such file or directory\n"
+    }
+}
+
+test "explains a directory on stderr and exits 1" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/folder")?
+
+        assert run(["/folder"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "cannot measure: expected a regular file, found a dir\n"
+    }
+}
+
+test "the wrong number of arguments exits 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run([]) == 2
+        assert run(["/a", "/b"]) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}

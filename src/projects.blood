@@ -1,0 +1,70 @@
+/// Finds projects below a folder and ranks them by the size of their dependency folder. Read-only.
+namespace ichor
+
+/// A project whose dependency folder was recognized.
+pub struct Project {
+    pub path: str,
+    pub dependencies: TreeSize,
+}
+
+/// A folder named `node_modules` that lacked evidence, so it was left out of every total.
+pub struct ProtectedFolder {
+    pub path: str,
+    pub reason: str,
+}
+
+pub struct ProjectScan {
+    /// Largest first. Equal sizes are in path order.
+    pub projects: Vec<Project>,
+    pub protected: Vec<ProtectedFolder>,
+    /// Folders that could not be searched, so projects inside them are missing here.
+    pub unsearched: Vec<Unmeasured>,
+}
+
+priv fn ProjectScan.skip(mut scan: ProjectScan, path: str, reason: str) {
+    scan.unsearched.push(Unmeasured { path: path.clone(), reason: reason.clone() })
+}
+
+/// Searches `dir` for projects. Trouble with `dir` itself fails; trouble below it is recorded.
+pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let root = without_trailing_slashes(dir)
+    let scan = ProjectScan { projects: [], protected: [], unsearched: [] }
+    let pending: Vec<str> = []
+    search_entries(root, root, real_folder_entries(root)?, mut scan, mut pending)
+    loop {
+        let folder = pending.pop() ?? break
+        try {
+            search_entries(root, folder, real_folder_entries(folder)?, mut scan, mut pending)
+        } catch {
+            std.sys.IoError { kind, .. } => scan.skip(folder, "$kind"),
+            NotDirectory { kind } => scan.skip(folder, "changed into a $kind during the scan"),
+        }
+    }
+    scan.projects.sort_by { a, b => b.dependencies.bytes.cmp(a.dependencies.bytes).then(a.path.cmp(b.path)) }
+    std.sort.sort_by_key(mut scan.protected) { f => f.path.clone() }
+    std.sort.sort_by_key(mut scan.unsearched) { u => u.path.clone() }
+    scan
+}
+
+/// Records `folder`'s `node_modules` and queues its other subfolders. Nothing searches inside a
+/// `node_modules`, so a package in there can never be listed as a project of its own.
+priv fn search_entries(root: str, folder: str, entries: Vec<std.sys.DirEntry>, mut scan: ProjectScan, mut pending: Vec<str>) needs { std.sys.Fs } {
+    for entry in entries {
+        if entry.kind != .Dir { continue }
+        let path = std.path.join(folder, entry.name)
+        if entry.name == "node_modules" { record_dependencies(root, folder, path, mut scan) } else { pending.push(move path) }
+    }
+}
+
+/// Files `modules` under the project it belongs to, or under `protected` when there is any doubt.
+priv fn record_dependencies(root: str, project: str, modules: str, mut scan: ProjectScan) needs { std.sys.Fs } {
+    match check_dependency_folder(modules, root) {
+        .Protected { reason } => scan.protected.push(ProtectedFolder { path: modules.clone(), reason: reason.clone() }),
+        .Recognized { .. } => try {
+            scan.projects.push(Project { path: project.clone(), dependencies: tree_size(modules)? })
+        } catch {
+            std.sys.IoError { kind, .. } => scan.skip(modules, "$kind"),
+            NotDirectory { kind } => scan.skip(modules, "changed into a $kind during the scan"),
+        },
+    }
+}

@@ -1,0 +1,51 @@
+/// Finds proof for an app inside a shared workspace, where the lockfile sits further up. Read-only.
+namespace ichor
+
+/// The lockfile of the nearest workspace above `project` that lists it. Looks no higher than `within`.
+priv fn find_workspace_lockfile(project: str, within: str) -> str needs { std.sys.Fs } fails { Doubt } {
+    let above = std.path.parent(project) ?? ""
+    while above.len() >= within.len() && above != "" {
+        if kind_beside(above, "package.json")? is .Some(_) {
+            if workspace_patterns(read_manifest(above)?)? is .Some(patterns) {
+                if !lists(patterns, std.path.relative(above, project)) {
+                    fail Doubt { reason: "the workspace above doesn't list this project" }
+                }
+                if lockfile_beside(above)? is .Some(name) { return name.clone() }
+                break
+            }
+        }
+        above = std.path.parent(above) ?? ""
+    }
+    fail Doubt { reason: "no lockfile beside it" }
+}
+
+/// The `workspaces` list of a manifest, or `None` when it has none and so is not a workspace.
+/// npm, Yarn and Bun write a plain list, or an object holding the list under `packages`.
+priv fn workspace_patterns(manifest: std.bytes.Bytes) -> Option<Vec<str>> fails { Doubt } {
+    try {
+        let field = std.json.Cursor.new(manifest).opt_field("workspaces")? ?? return .None
+        let list = if field.kind()? == .Object { field.field("packages")? } else { field }
+        let patterns: Vec<str> = []
+        while list.next_elem()? is .Some(item) { patterns.push(item.as_str()?) }
+        .Some(patterns)
+    } catch {
+        std.json.Bad { .. } => fail Doubt { reason: "the workspace list above can't be understood" },
+    }
+}
+
+/// Whether `patterns` clearly include `path`. A `!` pattern takes folders back out, and we don't
+/// work out which, so a list containing one includes nothing.
+priv fn lists(patterns: Vec<str>, path: str) -> bool {
+    for pattern in patterns { if pattern.starts_with("!") { return false } }
+    for pattern in patterns { if matches(pattern, path) { return true } }
+    false
+}
+
+/// `*` stands for exactly one folder. Every other part must be the same, letter for letter.
+priv fn matches(pattern: str, path: str) -> bool {
+    let want = [part.clone() for part in pattern.split("/") if part != "" && part != "."]
+    let have = path.split("/")
+    if want.len() != have.len() { return false }
+    for i in 0..want.len() { if want[i] != "*" && want[i] != have[i] { return false } }
+    true
+}

@@ -1,0 +1,60 @@
+/// JSON output, checked as exact text and by reading it back.
+namespace ichor
+
+test "a complete scan as JSON" {
+    provide { std.sys.MemFs } {
+        add_project("/code/clients/chat", 90)?
+        add_project("/code/shop", 500)?
+        std.sys.Fs.make_dir_all("/code/photos/node_modules")?
+
+        assert report_on("/code/")?.to_json_line() == "{\"schema_version\":1,\"root\":\"/code\",\"complete\":true,\"measured_bytes\":590,\"projects\":[{\"path\":\"shop\",\"items\":[{\"path\":\"shop/node_modules\",\"kind\":\"dependencies\",\"bytes\":500,\"complete\":true}]},{\"path\":\"clients/chat\",\"items\":[{\"path\":\"clients/chat/node_modules\",\"kind\":\"dependencies\",\"bytes\":90,\"complete\":true}]}],\"protected\":[{\"path\":\"photos/node_modules\",\"reason\":\"no package.json beside it\"}],\"issues\":[]}"
+    }
+}
+
+test "an empty folder is complete, with empty lists" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/code")?
+        assert report_on("/code")?.to_json_line() == "{\"schema_version\":1,\"root\":\"/code\",\"complete\":true,\"measured_bytes\":0,\"projects\":[],\"protected\":[],\"issues\":[]}"
+    }
+}
+
+/// Refuses to list any folder named `locked`.
+priv layer LockedInReport: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir.ends_with("/locked") { fail std.sys.io(.Denied, dir) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "an incomplete scan says so at the top, on the item, and in issues" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        add_project("/code/fine", 5)?
+        std.sys.Fs.make_dir_all("/code/app/node_modules/locked")?
+        std.sys.Fs.make_dir_all("/code/locked")?
+        provide { LockedInReport } {
+            let r = std.json.decode<Report>(report_on("/code")?.to_json_line())?
+            assert !r.complete
+            assert r.measured_bytes == 15
+            assert !r.projects[0].items[0].complete
+            assert r.projects[1].items[0].complete
+            assert std.text.join(["${i.path}=${i.reason}" for i in r.issues], ", ") == "app/node_modules/locked=Permission denied, locked=Permission denied"
+        }
+    }
+}
+
+// On a real disk, because `MemFs` treats a backslash in a name as a folder separator.
+test "a hostile name survives exactly, yet nothing dangerous is printed" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-report")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let name = "a\"\\\n\t\u{1b}[2J\u{7f}\u{9b}\u{202e} é🩸"
+        add_project("${work.path()}/$name", 10)?
+        let text = report_on(work.path())?.to_json_line()
+
+        assert std.text.escape_term_hazards(text) == text
+        assert text.contains("é🩸")
+        assert std.json.decode<Report>(text)?.projects[0].path == name
+    }
+}

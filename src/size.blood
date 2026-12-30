@@ -1,0 +1,32 @@
+/// Byte counts written for people.
+namespace ichor
+
+const SIZE_UNITS: [str; 4] = ["KB", "MB", "GB", "TB"]
+
+/// `bytes` in decimal units with one decimal place, the way Finder counts: 1 KB is 1000 bytes.
+pub fn human_size(bytes: u64) -> str {
+    if bytes == 1 { return "1 byte" }
+    if bytes < 1000 { return "$bytes bytes" }
+    // Count tenths of a unit, so 999,950 bytes rounds up into "1.0 MB" instead of "1000.0 KB".
+    let unit: u64 = 1000
+    let at: u64 = 0
+    while at + 1 < SIZE_UNITS.len() && tenths(bytes, unit) >= 10_000 {
+        unit *= 1000
+        at += 1
+    }
+    let n = tenths(bytes, unit)
+    "${n / 10}.${n % 10} ${SIZE_UNITS[at]}"
+}
+
+/// `bytes` in tenths of `unit`, rounded to the nearest. Divides first so no size can overflow.
+priv fn tenths(bytes: u64, unit: u64) -> u64 {
+    let tenth = unit / 10
+    bytes / tenth + (if bytes % tenth >= tenth / 2 { 1 } else { 0 })
+}
+
+/// `bytes` as a whole-number percentage of `total`. Something too small to round up to 1% is `<1%`.
+priv fn percent(bytes: u64, total: u64) -> str {
+    if bytes == 0 { return "0%" }
+    let whole = (bytes.to_f64() / total.to_f64() * 100.0 + 0.5).to_u64()
+    if whole == 0 { "<1%" } else { "$whole%" }
+}

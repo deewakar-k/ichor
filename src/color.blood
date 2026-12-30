@@ -1,0 +1,54 @@
+/// Ichor's colors: Blood's own palette, and the rules for when to use it.
+namespace ichor
+
+/// What the output may use to draw with.
+@derive(Copy)
+pub struct Style {
+    pub color: bool,
+    /// False draws with plain keyboard characters only.
+    pub unicode: bool,
+}
+
+/// What a piece of text means. `paint` turns it into a color.
+@derive(Copy, Eq)
+priv enum Ink { Plain, Strong, Dim, Brand, Key, Bar, Rest, Warn }
+
+/// `text` in the color its meaning calls for, or unchanged when color is off.
+priv fn paint(s: Style, ink: Ink, text: str) -> str {
+    if !s.color || text == "" || ink == .Plain { return text.clone() }
+    "\u{1b}[${ink_code(ink)}m$text\u{1b}[0m"
+}
+
+/// The terminal code for `ink`, from the palette.
+priv fn ink_code(ink: Ink) -> str {
+    match ink {
+        .Plain => "0",
+        .Strong => "1",
+        // stone #a8a195
+        .Dim => "38;2;168;161;149",
+        // soft #d94a5e
+        .Brand => "1;38;2;217;74;94",
+        .Bar => "38;2;217;74;94",
+        // crimson #dc1f3a, only for the one thing on the page that matters most
+        .Key => "1;38;2;220;31;58",
+        // visual #4b1a26
+        .Rest => "38;2;75;26;38",
+        // gold #d1bc8c
+        .Warn => "38;2;209;188;140",
+    }
+}
+
+/// Color only for a terminal, and only when the person hasn't turned it off with `NO_COLOR`.
+pub fn wants_color() -> bool needs { std.sys.Env, std.sys.Stdio } {
+    std.sys.Stdio.is_tty(1) && (std.sys.Env.var("NO_COLOR") ?? "") == "" && (std.sys.Env.var("TERM") ?? "") != "dumb"
+}
+
+/// Whether the terminal's language settings say it can show more than plain keyboard characters.
+/// The first of these three that is set decides, as it does for every other command.
+pub fn speaks_utf8() -> bool needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+        let value = std.text.ascii_lower_str(std.sys.Env.var(name) ?? "")
+        if value != "" { return value.contains("utf-8") || value.contains("utf8") }
+    }
+    false
+}

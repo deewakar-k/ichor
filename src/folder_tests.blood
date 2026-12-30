@@ -1,0 +1,78 @@
+/// Each test builds its own temporary workspace. The scanned folder is `scan`; anything beside it
+/// is an outside sentinel that must never be counted.
+namespace ichor
+
+priv fn outcome(dir: str) -> str needs { std.sys.Fs } {
+    try {
+        let bytes = direct_files_bytes(dir)?
+        "measured $bytes"
+    } catch {
+        std.sys.IoError { kind, .. } => "io: $kind",
+        NotDirectory { kind } => "not a directory: $kind",
+        NotRegularFile { kind } => "not a regular file: $kind",
+    }
+}
+
+test "adds direct regular files and leaves nested folders and links out" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-folder")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        let sentinel = work.join("sentinel.txt")?
+        std.sys.Fs.make_dir_all(std.path.join(scan, "nested"))?
+        std.sys.write_text(std.path.join(scan, "a.txt"), "abc")?
+        std.sys.write_text(std.path.join(scan, ".b"), "hello")?
+        std.sys.Fs.write(std.path.join(scan, "nested/big.txt"), Vec.filled(100, 120))?
+        std.sys.Fs.write(sentinel, Vec.filled(50, 120))?
+        std.sys.Fs.symlink(sentinel, std.path.join(scan, "link.txt"))?
+
+        assert outcome(scan) == "measured 8"
+    }
+}
+
+test "an empty folder measures zero" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-folder")?
+        defer std.r#test.TempDir.close_quiet(move work)
+
+        assert outcome(work.path()) == "measured 0"
+    }
+}
+
+test "a missing folder is an error, not zero bytes" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-folder")?
+        defer std.r#test.TempDir.close_quiet(move work)
+
+        assert outcome(work.join("missing")?) == "io: No such file or directory"
+    }
+}
+
+test "a regular file is refused as a folder" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-folder")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let file = work.join("abc.txt")?
+        std.sys.write_text(file, "abc")?
+
+        assert outcome(file) == "not a directory: file"
+    }
+}
+
+test "a link to a folder is refused, not entered" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-folder")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let outside = work.join("outside")?
+        let link = work.join("link")?
+        std.sys.Fs.make_dir_all(outside)?
+        std.sys.write_text(std.path.join(outside, "secret.txt"), "abc")?
+        std.sys.Fs.symlink(outside, link)?
+
+        assert outcome(link) == "not a directory: symlink"
+        // The kernel follows a link when the path ends in a slash, as tab completion writes it.
+        assert outcome("$link/") == "not a directory: symlink"
+        assert outcome("$link//") == "not a directory: symlink"
+        assert outcome("$outside/") == "measured 3"
+    }
+}

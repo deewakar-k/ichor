@@ -1,0 +1,116 @@
+/// The quiet list is checked as exact text.
+namespace ichor
+
+priv fn sample() -> Report {
+    Report {
+        schema_version: 1, root: "/code", complete: true, measured_bytes: 6_200_000,
+        projects: [sample_project("old-storefront", 5_200_000, true), sample_project("clients/chat", 1_000_000, true)],
+        protected: [Finding { path: "photos/node_modules", reason: "no package.json beside it" }],
+        issues: [],
+    }
+}
+
+priv fn sample_project(path: str, bytes: u64, complete: bool) -> ReportProject {
+    ReportProject { path: path.clone(), items: [ReportItem { path: "$path/node_modules", kind: "dependencies", bytes, complete }] }
+}
+
+priv fn plain() -> Style { Style { color: false, unicode: true } }
+
+/// `text` without color codes.
+priv fn uncolored(text: str) -> str {
+    let pieces = text.split("\u{1b}[")
+    let out = pieces[0].clone()
+    for i in 1..pieces.len() { out.push(pieces[i][(pieces[i].find("m") ?? 0) + 1..pieces[i].len()]) }
+    out
+}
+
+test "names, sizes and shares line up, with the total and what was left out" {
+    let r = sample()
+    r.projects.push(sample_project("blog", 90_000, true))
+    r.measured_bytes = 6_290_000
+    assert r.summary(plain()) == """
+
+  ichor   /code
+
+  old-storefront    5.2 MB   ━━━━━━━━━━━━━━━━━━━━━━━━   83%
+  clients/chat      1.0 MB   ━━━━━───────────────────   16%
+  blog             90.0 KB   ━───────────────────────    1%
+
+  6.3 MB in dependency folders across 3 projects
+
+  not counted
+  photos/node_modules   no package.json beside it
+
+
+"""
+}
+
+test "an incomplete summary says so on the project and on the total" {
+    let r = sample()
+    r.complete = false
+    r.projects[1].items[0].complete = false
+    r.protected = []
+    assert r.summary(plain()) == """
+
+  ichor   /code
+
+  old-storefront   5.2 MB   ━━━━━━━━━━━━━━━━━━━━━━━━   84%
+  clients/chat     1.0 MB   ━━━━━───────────────────   16%   incomplete
+
+  at least 6.2 MB in dependency folders across 2 projects
+
+
+"""
+}
+
+test "a very long name gets its own line so the numbers stay in line" {
+    let r = sample()
+    let long = "clients/a-very-long-project-name-that-would-push-the-numbers-away"
+    r.projects = [sample_project(long, 5_000_000, true), sample_project("日本語", 3_000, true)]
+    r.measured_bytes = 5_003_000
+    r.protected = []
+    assert r.summary(plain()) == """
+
+  ichor   /code
+
+  $long
+           5.0 MB   ━━━━━━━━━━━━━━━━━━━━━━━━   100%
+  日本語   3.0 KB   ━───────────────────────    <1%
+
+  5.0 MB in dependency folders across 2 projects
+
+
+"""
+}
+
+test "nothing found gives advice" {
+    let r = sample()
+    r.projects = []
+    r.protected = []
+    assert r.summary(plain()) == "\n  ichor   /code\n\n  No dependency folders found here.\n  Try a parent folder containing your projects.\n\n"
+}
+
+test "the summary cleans hostile names, and color changes no words" {
+    let r = sample()
+    r.projects.push(sample_project("x\u{1b}[2Jy", 50, true))
+    r.protected.push(Finding { path: "x\u{1b}[2Jy", reason: "no package.json beside it" })
+    r.root = "/x\u{1b}[2Jy"
+    let text = r.summary(plain())
+    assert !text.contains("\u{1b}")
+    assert text.split("x\\x1b[2Jy").len() == 4
+    assert r.summary(Style { color: true, unicode: true }).contains("\u{1b}[")
+    assert uncolored(r.summary(Style { color: true, unicode: true })) == text
+}
+
+test "the title and bars are soft, and only the total is crimson" {
+    let text = sample().summary(Style { color: true, unicode: true })
+    assert text.contains("\u{1b}[1;38;2;217;74;94michor\u{1b}[0m")
+    assert text.contains("\u{1b}[1;38;2;220;31;58m6.2 MB\u{1b}[0m")
+    assert text.contains("\u{1b}[38;2;217;74;94m━━")
+    assert text.split("38;2;220;31;58").len() == 2
+}
+
+test "without line characters the bars use a plain one" {
+    let text = sample().summary(Style { color: false, unicode: false })
+    assert text.contains("========================   84%\n") && text.contains("=====-------------------   16%\n")
+}

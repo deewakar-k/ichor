@@ -1,0 +1,89 @@
+/// The quiet list a plain command prints: names, sizes and shares in columns. Pure text.
+namespace ichor
+
+/// A name wider than this gets a line of its own, so one long name can't push every number away.
+const NAME_COLUMN_MAX: u64 = 40
+/// Columns in every bar. Small enough that a usual line fits in 80 columns.
+const BAR_WIDTH: u64 = 24
+
+/// `report` for a person to read. Names are never cut short.
+pub fn Report.summary(report: Report, s: Style) -> str {
+    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Dim, std.text.escape_term_hazards(report.root))}\n\n"
+    if report.projects.is_empty() {
+        out.push("  No dependency folders found here.\n")
+        out.push("  ${paint(s, .Dim, "Try a parent folder containing your projects.")}\n")
+    } else {
+        push_rows(mut out, report, s)
+        let count = report.projects.len()
+        let noun = if count == 1 { "project" } else { "projects" }
+        let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
+        let rest = paint(s, .Dim, "in dependency folders across $count $noun")
+        out.push("\n  $least${paint(s, .Key, human_size(report.measured_bytes))} $rest\n")
+    }
+    if !report.protected.is_empty() {
+        out.push("\n  ${paint(s, .Dim, "not counted")}\n")
+        let column = name_column([std.text.escape_term_hazards(f.path) for f in report.protected])
+        for f in report.protected {
+            push_name(mut out, std.text.escape_term_hazards(f.path), column, .Plain, s)
+            out.push("   ${paint(s, .Dim, f.reason)}\n")
+        }
+    }
+    out.push("\n")
+    out
+}
+
+priv fn push_rows(mut out: str, report: Report, s: Style) {
+    let column = name_column([std.text.escape_term_hazards(p.path) for p in report.projects])
+    let widest_size: u64 = 0
+    let widest_share: u64 = 0
+    let largest: u64 = 0
+    for p in report.projects {
+        largest = std.num.max(largest, p.bytes())
+        widest_size = std.num.max(widest_size, human_size(p.bytes()).len())
+        widest_share = std.num.max(widest_share, percent(p.bytes(), report.measured_bytes).len())
+    }
+    for p in report.projects {
+        push_name(mut out, std.text.escape_term_hazards(p.path), column, .Plain, s)
+        let size = right_aligned(human_size(p.bytes()), widest_size)
+        let share = right_aligned(percent(p.bytes(), report.measured_bytes), widest_share)
+        let bar = s.bar(filled_part(p.bytes(), largest, BAR_WIDTH), BAR_WIDTH)
+        out.push("   ${paint(s, .Strong, size)}   $bar   ${paint(s, .Dim, share)}")
+        if !p.complete() { out.push("   ${paint(s, .Warn, "incomplete")}") }
+        out.push("\n")
+    }
+}
+
+/// `text` pushed right to end at `width`. For plain text, where one byte is one column.
+priv fn right_aligned(text: str, width: u64) -> str { "${std.text.repeat(" ", width - text.len())}$text" }
+
+/// The width of the widest name that fits in the name column.
+priv fn name_column(names: Vec<str>) -> u64 {
+    let column: u64 = 0
+    for name in names {
+        let width = std.text.str_width(name)
+        if width <= NAME_COLUMN_MAX { column = std.num.max(column, width) }
+    }
+    column
+}
+
+/// `name` followed by spaces up to `column`, or on its own line when it is wider.
+priv fn push_name(mut out: str, name: str, column: u64, ink: Ink, s: Style) {
+    let width = std.text.str_width(name)
+    out.push("  ${paint(s, ink, name)}")
+    out.push(if width > column { "\n  ${std.text.repeat(" ", column)}" } else { std.text.repeat(" ", column - width) })
+}
+
+/// How much of a bar `length` long shows `bytes` next to `largest`. Above zero is at least one.
+priv fn filled_part(bytes: u64, largest: u64, length: u64) -> u64 {
+    if bytes == 0 { return 0 }
+    let share = bytes.to_f64() / largest.to_f64()
+    std.num.clamp((share * length.to_f64() + 0.5).to_u64(), 1, length)
+}
+
+/// A line `length` long, heavy and soft red for the first `filled` columns, thin and dark after.
+/// The two parts differ in shape as well as color. Neither fills its row, so rows never merge.
+priv fn Style.bar(s: Style, filled: u64, length: u64) -> str {
+    let heavy = std.text.repeat(if s.unicode { "━" } else { "=" }, filled)
+    let thin = std.text.repeat(if s.unicode { "─" } else { "-" }, length - filled)
+    "${paint(s, .Bar, heavy)}${paint(s, .Rest, thin)}"
+}

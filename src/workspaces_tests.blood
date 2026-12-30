@@ -1,0 +1,98 @@
+/// `/code/shop` is a workspace: the lockfile and the shared packages sit at its top.
+namespace ichor
+
+/// A workspace whose app `packages/admin` also has a small `node_modules` of its own.
+priv fn make_shop(manifest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/code/shop/node_modules/shared")?
+    std.sys.Fs.make_dir_all("/code/shop/packages/admin/node_modules/own")?
+    std.sys.write_text("/code/shop/package.json", manifest)?
+    std.sys.write_text("/code/shop/yarn.lock", "")?
+    std.sys.write_text("/code/shop/packages/admin/package.json", "{}")?
+    std.sys.Fs.write("/code/shop/node_modules/shared/index.js", Vec.filled(300, 120))?
+    std.sys.Fs.write("/code/shop/packages/admin/node_modules/own/index.js", Vec.filled(20, 120))?
+}
+
+const BOTH: str = "300 /code/shop without 0\n20 /code/shop/packages/admin without 0"
+
+priv fn admin_protected(reason: str) -> str {
+    "300 /code/shop without 0\nprotected /code/shop/packages/admin/node_modules: $reason"
+}
+
+test "shared packages count once although every app links into them" {
+    provide { std.sys.MemFs } {
+        make_shop("{\"workspaces\": [\"packages/*\"]}")?
+        std.sys.Fs.make_dir_all("/code/shop/packages/web")?
+        std.sys.write_text("/code/shop/packages/web/package.json", "{}")?
+        std.sys.Fs.symlink("/code/shop/packages/admin", "/code/shop/node_modules/admin")?
+        std.sys.Fs.symlink("/code/shop/node_modules", "/code/shop/packages/web/node_modules")?
+        assert report("/code") == BOTH
+    }
+}
+
+test "an app the workspace lists is proven by the lockfile at the top" {
+    for listed in ["[\"packages/*\"]", "[\"packages/admin\"]", "[\"./packages/admin/\"]", "[\"tools\", \"*/admin\"]", "{\"packages\": [\"packages/*\"]}"] {
+        provide { std.sys.MemFs } {
+            make_shop("{\"workspaces\": $listed}")?
+            assert report("/code") == BOTH
+            assert report("/code/shop/") == BOTH
+        }
+    }
+}
+
+test "an app the workspace does not clearly list stays protected" {
+    for listed in ["[]", "[\"apps/*\"]", "[\"packages\"]", "[\"*\"]", "[\"packages/*/deep\"]", "[\"packages/**\"]", "[\"packages/adm*\"]", "[\"packages/*\", \"!packages/admin\"]"] {
+        provide { std.sys.MemFs } {
+            make_shop("{\"workspaces\": $listed}")?
+            assert report("/code") == admin_protected("the workspace above doesn't list this project")
+        }
+    }
+}
+
+test "a malformed workspace list is doubt" {
+    for listed in ["7", "[7]", "{}", "\"packages/*\""] {
+        provide { std.sys.MemFs } {
+            make_shop("{\"workspaces\": $listed}")?
+            assert report("/code") == admin_protected("the workspace list above can't be understood")
+        }
+    }
+}
+
+test "a parent project that is not a workspace proves nothing" {
+    provide { std.sys.MemFs } {
+        make_shop("{\"name\": \"shop\"}")?
+        assert report("/code") == admin_protected("no lockfile beside it")
+    }
+}
+
+test "a workspace without a lockfile proves nothing" {
+    provide { std.sys.MemFs } {
+        make_shop("{\"workspaces\": [\"packages/*\"]}")?
+        std.sys.Fs.remove("/code/shop/yarn.lock")?
+        assert report("/code") == "protected /code/shop/node_modules: no lockfile beside it\nprotected /code/shop/packages/admin/node_modules: no lockfile beside it"
+    }
+}
+
+test "the search for a workspace never goes above the scanned folder" {
+    provide { std.sys.MemFs } {
+        make_shop("{\"workspaces\": [\"packages/*\"]}")?
+        assert report("/code/shop/packages") == "protected /code/shop/packages/admin/node_modules: no lockfile beside it"
+    }
+}
+
+/// Refuses to describe the app's own lockfile, as a permission problem would.
+priv layer UnreadableLockfile: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path == "/code/shop/packages/admin/bun.lock" { fail std.sys.io(.Denied, path) }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+test "an unreadable lockfile beside the app is doubt, even inside a workspace" {
+    provide { std.sys.MemFs } {
+        make_shop("{\"workspaces\": [\"packages/*\"]}")?
+        provide { UnreadableLockfile } {
+            assert report("/code") == admin_protected("couldn't check bun.lock: Permission denied")
+        }
+    }
+}

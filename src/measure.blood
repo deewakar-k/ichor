@@ -1,0 +1,16 @@
+/// Read-only size measurement. Nothing in this file opens, writes, moves or removes anything.
+namespace ichor
+
+/// The path names something other than a regular file, so it has no size we are willing to report.
+@derive(Copy, Eq, Show)
+pub struct NotRegularFile {
+    pub kind: std.sys.FileKind,
+}
+
+/// The logical size in bytes of the regular file at `path`. `Fs.stat` describes the entry itself
+/// (`lstat`), so a symlink is refused here rather than followed to its target.
+pub fn regular_file_bytes(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, NotRegularFile } {
+    let entry = std.sys.Fs.stat(path)?
+    if entry.kind != .File { fail NotRegularFile { kind: entry.kind } }
+    entry.len
+}

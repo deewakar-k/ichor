@@ -1,0 +1,56 @@
+/// Read-only measurement of a folder and everything nested inside it.
+namespace ichor
+
+/// Something the walk could not measure, and why.
+pub struct Unmeasured {
+    pub path: str,
+    pub reason: str,
+}
+
+/// What a walk measured. `bytes` is the whole answer only when `unmeasured` is empty.
+pub struct TreeSize {
+    pub bytes: u64,
+    /// Files and folders that could not be measured, in path order. `bytes` leaves them out.
+    pub unmeasured: Vec<Unmeasured>,
+}
+
+priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
+    size.unmeasured.push(Unmeasured { path: path.clone(), reason: reason.clone() })
+}
+
+/// Measures the regular files anywhere below `dir`. Links are never followed, so the walk cannot
+/// leave `dir` or loop. Trouble with `dir` itself fails; trouble below it is recorded.
+pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let root = without_trailing_slashes(dir)
+    let size = TreeSize { bytes: 0, unmeasured: [] }
+    let pending: Vec<str> = []
+    add_entries(root, real_folder_entries(root)?, mut size, mut pending)
+    loop {
+        let folder = pending.pop() ?? break
+        try {
+            add_entries(folder, real_folder_entries(folder)?, mut size, mut pending)
+        } catch {
+            std.sys.IoError { kind, .. } => size.skip(folder, "$kind"),
+            NotDirectory { kind } => size.skip(folder, "changed into a $kind during the scan"),
+        }
+    }
+    std.sort.sort_by_key(mut size.unmeasured) { item => item.path.clone() }
+    size
+}
+
+/// Adds the files in `entries` to `size` and queues the folders in `pending`.
+priv fn add_entries(folder: str, entries: Vec<std.sys.DirEntry>, mut size: TreeSize, mut pending: Vec<str>) needs { std.sys.Fs } {
+    for entry in entries {
+        let path = std.path.join(folder, entry.name)
+        match entry.kind {
+            .File => try {
+                size.bytes += regular_file_bytes(path)?
+            } catch {
+                std.sys.IoError { kind, .. } => size.skip(path, "$kind"),
+                NotRegularFile { kind } => size.skip(path, "changed into a $kind during the scan"),
+            },
+            .Dir => pending.push(move path),
+            .Symlink | .Other => {},
+        }
+    }
+}

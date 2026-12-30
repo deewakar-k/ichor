@@ -1,0 +1,22 @@
+/// Development harness for one dependency-folder check. Not part of the public `ichor` command.
+namespace ichor.dev_deps
+
+/// Exit status: 0 checked, 1 could not print the answer, 2 wrong arguments.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() != 1 {
+        std.sys.Stdio.eprintln("usage: dev_deps FOLDER")
+        return 2
+    }
+    let answer = match ichor.check_dependency_folder(args[0], args[0]) {
+        .Recognized { lockfile } => "dependency folder: found package.json and $lockfile beside it",
+        .Protected { reason } => "protected: $reason",
+    }
+    try {
+        std.sys.Stdio.write_out("$answer\n")?
+        0
+    } catch { std.sys.IoError { .. } => 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    run(std.os.args())
+}

@@ -1,0 +1,153 @@
+/// `scan` is the walked folder. Anything beside it is an outside sentinel that must never count.
+namespace ichor
+
+priv fn tree_outcome(dir: str) -> str needs { std.sys.Fs } {
+    try {
+        let size = tree_size(dir)?
+        if size.unmeasured.is_empty() {
+            "measured ${size.bytes}"
+        } else {
+            "incomplete ${size.bytes}, without ${std.text.join([item.path.clone() for item in size.unmeasured], " ")}"
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => "io: $kind",
+        NotDirectory { kind } => "not a directory: $kind",
+    }
+}
+
+priv fn make_scan(scan: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$scan/nested/deep")?
+    std.sys.Fs.make_dir_all("$scan/empty")?
+    std.sys.write_text("$scan/a.txt", "abc")?
+    std.sys.write_text("$scan/.b", "hello")?
+    std.sys.Fs.write("$scan/nested/big.txt", Vec.filled(100, 120))?
+    std.sys.write_text("$scan/nested/deep/c.txt", "7 bytes")?
+}
+
+test "adds regular files at every depth" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        make_scan(scan)?
+
+        assert tree_outcome(scan) == "measured 115"
+    }
+}
+
+test "links to an outside file, an outside folder and back to the root change nothing" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        let outside = work.join("outside")?
+        make_scan(scan)?
+        std.sys.Fs.make_dir_all(outside)?
+        std.sys.Fs.write("$outside/sentinel.txt", Vec.filled(50, 120))?
+        std.sys.Fs.symlink("$outside/sentinel.txt", "$scan/nested/file-link")?
+        std.sys.Fs.symlink(outside, "$scan/nested/folder-link")?
+        std.sys.Fs.symlink(scan, "$scan/nested/deep/loop")?
+
+        assert tree_outcome(scan) == "measured 115"
+    }
+}
+
+test "a link or a missing path is refused as the root of a walk" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        let link = work.join("link")?
+        make_scan(scan)?
+        std.sys.Fs.symlink(scan, link)?
+
+        assert tree_outcome(link) == "not a directory: symlink"
+        assert tree_outcome("$link/") == "not a directory: symlink"
+        assert tree_outcome(work.join("missing")?) == "io: No such file or directory"
+    }
+}
+
+/// Reports `/scan/swapped` as a folder although it is a link, as a listing would if someone
+/// replaced the folder just after it was read.
+priv layer SwappedAfterListing: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir == "/scan" { return [std.sys.DirEntry { name: "swapped", kind: .Dir }] }
+        if dir == "/scan/swapped" { return [std.sys.DirEntry { name: "sentinel.txt", kind: .File }] }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "a folder swapped for a link during the walk is refused, not entered" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/scan")?
+        std.sys.Fs.make_dir_all("/outside")?
+        std.sys.Fs.write("/outside/sentinel.txt", Vec.filled(50, 120))?
+        std.sys.Fs.symlink("/outside", "/scan/swapped")?
+        provide { SwappedAfterListing } {
+            assert tree_outcome("/scan") == "incomplete 0, without /scan/swapped"
+        }
+    }
+}
+
+test "an empty folder is a complete zero" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+
+        assert tree_outcome(work.path()) == "measured 0"
+    }
+}
+
+test "a locked folder is reported and the rest is still measured" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        let locked = work.join("scan/nested/locked")?
+        make_scan(scan)?
+        std.sys.Fs.create_dir_mode(locked, 0)?
+
+        let seen = tree_outcome(scan)
+        let seen_as_root = tree_outcome(locked)
+        std.sys.Fs.remove(locked)?
+
+        assert seen == "incomplete 115, without $locked"
+        assert seen_as_root == "io: Permission denied"
+    }
+}
+
+/// Fails the metadata read of one file, as if it vanished between the listing and the measurement.
+priv layer FileVanishes: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        if path == "/scan/gone.txt" { fail std.sys.io(.NotFound, path) }
+        std.sys.Fs.stat(path)?
+    }
+    ..
+}
+
+test "a file that vanishes is reported and the rest is still measured" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/scan")?
+        std.sys.write_text("/scan/gone.txt", "vanishing")?
+        std.sys.write_text("/scan/kept.txt", "abc")?
+        provide { FileVanishes } {
+            assert tree_outcome("/scan") == "incomplete 3, without /scan/gone.txt"
+        }
+    }
+}
+
+test "unread items come back in path order, each with its reason" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        std.sys.Fs.make_dir_all(scan)?
+        for name in ["b", "a", "c"] { std.sys.Fs.create_dir_mode("$scan/$name", 0)? }
+
+        let seen = ["${std.path.relative(scan, item.path)}: ${item.reason}" for item in tree_size(scan)?.unmeasured]
+        for name in ["b", "a", "c"] { std.sys.Fs.remove("$scan/$name")? }
+
+        assert std.text.join(seen, ", ") == "a: Permission denied, b: Permission denied, c: Permission denied"
+    }
+}

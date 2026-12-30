@@ -1,0 +1,31 @@
+/// The harness turns a folder total into stdout, stderr and an exit status.
+namespace ichor.dev_folder
+
+test "prints the folder total and exits 0" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.make_dir_all("/scan")?
+        std.sys.write_text("/scan/a.txt", "abc")?
+        std.sys.write_text("/scan/b.txt", "hello")?
+
+        assert run(["/scan"]) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "8 bytes\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "explains a file given as a folder and exits 1" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/a.txt", "abc")?
+
+        assert run(["/a.txt"]) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "cannot measure: expected a folder, found a file\n"
+    }
+}
+
+test "the wrong number of arguments exits 2" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        assert run([]) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+    }
+}

@@ -1,0 +1,56 @@
+/// Each test builds its own temporary directory and removes it afterwards.
+namespace ichor
+
+test "a regular file holding abc measures 3 bytes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let file = dir.join("abc.txt")?
+        std.sys.write_text(file, "abc")?
+
+        assert regular_file_bytes(file)? == 3
+    }
+}
+
+test "a missing file is an error, not zero bytes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+
+        let result = try { let _ = regular_file_bytes(dir.join("missing.txt")?)?; "measured" } catch {
+            std.sys.IoError { kind, .. } => if kind == .NotFound { "not found" } else { "other io error" },
+            NotRegularFile { .. } => "not regular",
+        }
+        assert result == "not found"
+    }
+}
+
+test "a directory is refused" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+
+        let result = try { let _ = regular_file_bytes(dir.path())?; "measured" } catch {
+            std.sys.IoError { .. } => "io error",
+            NotRegularFile { kind } => if kind == .Dir { "refused dir" } else { "refused other" },
+        }
+        assert result == "refused dir"
+    }
+}
+
+test "a symlink is refused, not followed to its target" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let target = dir.join("abc.txt")?
+        let link = dir.join("link.txt")?
+        std.sys.write_text(target, "abc")?
+        std.sys.Fs.symlink(target, link)?
+
+        let result = try { let _ = regular_file_bytes(link)?; "measured" } catch {
+            std.sys.IoError { .. } => "io error",
+            NotRegularFile { kind } => if kind == .Symlink { "refused symlink" } else { "refused other" },
+        }
+        assert result == "refused symlink"
+    }
+}
