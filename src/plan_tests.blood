@@ -1,14 +1,14 @@
 /// Plans are checked for what they promise and, above all, for refusing to look ready.
 namespace ichor
 
-const UNCHECKED: str = "ichor hasn't checked inside for your own files yet"
+const UNCHECKED: str = "ichor hasn't checked yet for files saved in Git or edited by hand"
 
 /// A complete, old, fully checked project: the only kind that may ever be ready.
 priv fn checked_project() -> ProjectDetail {
     let item = ReportItem {
         path: "old/node_modules", kind: "dependencies", bytes: 5_200_000, complete: true,
         contents: Contents { files: 1_204, folders: 310, links: 12 },
-        evidence: ["old/package.json", "old/yarn.lock"], restore_command: "yarn install", restore_folder: "old", contents_checked: true,
+        evidence: ["old/package.json", "old/yarn.lock"], restore_command: "yarn install", restore_folder: "old", strays: [], contents_checked: true,
     }
     ProjectDetail {
         schema_version: 1, root: "/code", complete: true, issues: [],
@@ -58,10 +58,11 @@ test "recent work and an unclear way back are cautions, not blockers" {
 test "no plan made from a real scan is ready yet" {
     provide { std.sys.MemFs } {
         add_project("/code/app", 10)?
+        std.sys.write_text("/code/app/node_modules/lib/package.json", "{}")?
         let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
         let p = d.plan(today())
         assert !p.ready && std.text.join(p.blockers, "; ") == UNCHECKED
-        assert p.moves[0].contents == Contents { files: 1, folders: 1 }
+        assert p.moves[0].contents == Contents { files: 2, folders: 1 }
     }
 }
 
@@ -90,7 +91,7 @@ test "a socket inside is counted and blocks the plan" {
         add_project("/code/app", 10)?
         provide { SocketInside } {
             let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-            assert d.project.items[0].contents.others == 1 && d.plan(today()).blockers.len() == 2
+            assert d.project.items[0].contents.others == 1 && d.plan(today()).blockers.len() == 3
         }
     }
 }
@@ -112,7 +113,7 @@ test "the page says nothing moved, what would, what stays, and why not yet" {
   run it in     /code/old
 
   think first   the project changed 5 hours ago, so you may be using it
-  not ready     ichor hasn't checked inside for your own files yet
+  not ready     ichor hasn't checked yet for files saved in Git or edited by hand
 
   This is only a plan. Nothing was moved.
 
@@ -128,4 +129,18 @@ test "a ready plan says so, and hostile names stay harmless" {
     let p = d.plan(today())
     for text in [p.page(plain()).replace("\n", ""), p.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
     assert std.json.decode<Plan>(p.to_json_line())?.moves[0].path == "x\u{1b}[2J/node_modules"
+}
+
+test "strays stop a plan and are named, a few at a time" {
+    let d = checked_project()
+    d.project.items[0].strays = [Finding { path: "old/node_modules/wedding.jpg", reason: "a loose file" }]
+    let p = d.plan(today())
+    assert !p.ready && std.text.join(p.blockers, "; ") == "1 thing inside may be yours"
+    assert p.page(plain()).contains("\n  may be yours\n  node_modules/wedding.jpg   a loose file\n")
+
+    d.project.items[0].strays = [Finding { path: "old/node_modules/f${i + 10}", reason: "a loose file" } for i in 0..12u64]
+    let many = d.plan(today())
+    assert many.moves[0].strays.len() == 12 && many.blockers[0] == "12 things inside may be yours"
+    let page = many.page(plain())
+    assert page.contains("f19 ") && !page.contains("f20 ") && page.contains("  and 2 more\n")
 }

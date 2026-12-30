@@ -11,6 +11,8 @@ pub struct Project {
     /// The newest change anywhere in the project, or `None` when part of it could not be read.
     /// Contents of a protected `node_modules` are not looked at.
     pub changed: Option<std.time.Timestamp>,
+    /// What was found inside the dependency folder that may be the person's own.
+    pub strays: Vec<Stray>,
 }
 
 /// A folder named `node_modules` that lacked evidence, so it was left out of every total.
@@ -84,7 +86,8 @@ priv fn record_dependencies(root: str, project: str, modules: str, mut scan: Pro
         .Recognized { lockfiles, folder } => try {
             let size = tree_size(modules)?
             scan.changes.push(Change { folder: modules.clone(), newest: if size.unmeasured.is_empty() { .Some(size.changed) } else { .None } })
-            scan.projects.push(Project { path: project.clone(), dependencies: size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), changed: .None })
+            let strays = find_strays(modules, size.marked)?
+            scan.projects.push(Project { path: project.clone(), dependencies: size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), changed: .None, strays })
         } catch {
             std.sys.IoError { kind, .. } => scan.skip(modules, "$kind"),
             NotDirectory { kind } => scan.skip(modules, "changed into a $kind during the scan"),

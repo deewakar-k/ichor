@@ -25,6 +25,8 @@ pub struct TreeSize {
     /// The newest change to anything that was measured.
     pub changed: std.time.Timestamp,
     pub contents: Contents,
+    /// Paths whose name alone is suspicious in a dependency folder. See `is_marked`.
+    pub marked: Vec<str>,
 }
 
 priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
@@ -36,7 +38,7 @@ priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
 pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let root = without_trailing_slashes(dir)
     let top = real_folder(root)?
-    let size = TreeSize { bytes: 0, unmeasured: [], changed: top.changed, contents: Contents {} }
+    let size = TreeSize { bytes: 0, unmeasured: [], changed: top.changed, contents: Contents {}, marked: [] }
     let pending: Vec<str> = []
     add_entries(root, top, mut size, mut pending)
     loop {
@@ -57,6 +59,7 @@ priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending
     size.changed = later(size.changed, inside.changed)
     for entry in inside.entries {
         let path = std.path.join(folder, entry.name)
+        if is_marked(entry.name) { size.marked.push(path.clone()) }
         match entry.kind {
             .File => try {
                 let file = regular_file(path)?

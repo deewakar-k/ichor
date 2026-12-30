@@ -44,7 +44,10 @@ test "the page gives the full path, the proof, the way back and the warning" {
   run it in     /code/clients/chat
   cost          a fresh download: internet, and a login for any private packages
 
-  Not checked yet: your own files or edits inside this folder.
+  may be yours
+  node_modules/lib   not an installed package
+
+  Not checked yet: files saved in Git or edited by hand.
 
 
 """

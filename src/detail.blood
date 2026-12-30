@@ -62,8 +62,9 @@ pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timesta
             push_fact(mut out, "run it in", full_path(detail.root, item.restore_folder), s)
         }
         push_fact(mut out, "cost", "a fresh download: internet, and a login for any private packages", s)
+        push_strays(mut out, item.path, item.strays, s)
         if !item.contents_checked {
-            out.push("\n  ${paint(s, .Warn, "Not checked yet: your own files or edits inside this folder.")}\n")
+            out.push("\n  ${paint(s, .Warn, "Not checked yet: files saved in Git or edited by hand.")}\n")
         }
     }
     if !detail.issues.is_empty() {
@@ -82,4 +83,19 @@ priv fn full_path(root: str, path: str) -> str {
 /// One `label   value` line, with values lined up.
 priv fn push_fact(mut out: str, label: str, value: str, s: Style) {
     out.push("  ${paint(s, .Dim, label)}${std.text.repeat(" ", 14 - label.len())}$value\n")
+}
+
+/// Strays named on a page before the rest are only counted. JSON always has them all.
+const STRAYS_SHOWN: u64 = 10
+
+/// Names what inside `folder` may be the person's own, with paths that start at the folder's name.
+/// Prints nothing when there is nothing.
+priv fn push_strays(mut out: str, folder: str, strays: Vec<Finding>, s: Style) {
+    if strays.is_empty() { return }
+    let parent = std.path.parent(folder) ?? ""
+    out.push("\n  ${paint(s, .Warn, "may be yours")}\n")
+    for i in 0..std.num.min(strays.len(), STRAYS_SHOWN) {
+        out.push("  ${std.text.escape_term_hazards(std.path.relative(parent, strays[i].path))}   ${paint(s, .Dim, strays[i].reason)}\n")
+    }
+    if strays.len() > STRAYS_SHOWN { out.push("  ${paint(s, .Dim, "and ${strays.len() - STRAYS_SHOWN} more")}\n") }
 }

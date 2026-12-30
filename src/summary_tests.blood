@@ -11,7 +11,7 @@ priv fn sample() -> Report {
 }
 
 priv fn sample_project(path: str, bytes: u64, complete: bool) -> ReportProject {
-    ReportProject { path: path.clone(), last_changed: .Some("2026-08-05T12:00:00Z"), items: [ReportItem { path: "$path/node_modules", kind: "dependencies", bytes, complete, contents: Contents {}, evidence: [], restore_command: "", restore_folder: "", contents_checked: false }] }
+    ReportProject { path: path.clone(), last_changed: .Some("2026-08-05T12:00:00Z"), items: [ReportItem { path: "$path/node_modules", kind: "dependencies", bytes, complete, contents: Contents {}, evidence: [], restore_command: "", restore_folder: "", strays: [], contents_checked: false }] }
 }
 
 /// 147 days after the date every sample project carries.

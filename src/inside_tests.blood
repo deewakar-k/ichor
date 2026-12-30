@@ -1,0 +1,94 @@
+/// Builds one tidy installed project, then adds things that don't belong.
+namespace ichor
+
+/// What npm, Yarn, pnpm and Bun leave behind: packages, scoped packages, links and their own notes.
+priv fn install() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for package in ["react", "@babel/core", "@babel/parser"] {
+        std.sys.Fs.make_dir_all("/code/app/node_modules/$package/lib")?
+        std.sys.write_text("/code/app/node_modules/$package/package.json", "{}")?
+        std.sys.write_text("/code/app/node_modules/$package/lib/index.js", "x")?
+    }
+    for folder in [".bin", ".cache/babel", ".pnpm/react@19.0.0/node_modules/react", ".vite/deps"] { std.sys.Fs.make_dir_all("/code/app/node_modules/$folder")? }
+    for note in [".package-lock.json", ".yarn-integrity", ".yarn-state.yml", ".modules.yaml"] { std.sys.write_text("/code/app/node_modules/$note", "")? }
+    std.sys.Fs.symlink("../react/lib/index.js", "/code/app/node_modules/.bin/react")?
+    std.sys.Fs.symlink("/code/my-library", "/code/app/node_modules/my-library")?
+    std.sys.write_text("/code/app/package.json", "{}")?
+    std.sys.write_text("/code/app/yarn.lock", "")?
+}
+
+priv fn strays() -> str needs { std.sys.Fs } {
+    try {
+        let found = first_item()?.strays
+        std.text.join(["${std.path.relative("app/node_modules", s.path)}: ${s.reason}" for s in found], "; ")
+    } catch { std.sys.IoError { .. } | NotDirectory { .. } => "failed" }
+}
+
+test "a tidy install has no strays" {
+    provide { std.sys.MemFs } {
+        install()?
+        assert strays() == ""
+    }
+}
+
+test "each thing that doesn't belong is named with its reason" {
+    let cases: Vec<(str, str)> = [
+        ("wedding.jpg", "wedding.jpg: a loose file"),
+        ("my-notes/todo.txt", "my-notes: not an installed package"),
+        (".secret-stuff/key", ".secret-stuff: not an installed package"),
+        (".hidden-note", ".hidden-note: a loose file"),
+        ("@babel/loose.js", "@babel/loose.js: a loose file"),
+        ("@babel/mine/index.js", "@babel/mine: not an installed package"),
+        ("react/.git/HEAD", "react/.git: a Git repository"),
+        ("react/lib/deep/.git", "react/lib/deep/.git: a Git repository"),
+        (".cache/project/.git/HEAD", ".cache/project/.git: a Git repository"),
+        ("react/.env", "react/.env: may hold secrets"),
+        ("@babel/core/lib/.env.local", "@babel/core/lib/.env.local: may hold secrets"),
+        ("react/.env.example", ""), ("react/.environment", ""), ("react/.gitignore", ""), (".DS_Store", ""),
+    ]
+    for (file, want) in cases {
+        provide { std.sys.MemFs } {
+            install()?
+            std.sys.Fs.make_dir_all(std.path.parent("/code/app/node_modules/$file") ?? "/")?
+            std.sys.write_text("/code/app/node_modules/$file", "x")?
+            assert strays() == want
+        }
+    }
+}
+
+test "strays come in path order, and one thing is named once" {
+    provide { std.sys.MemFs } {
+        install()?
+        std.sys.write_text("/code/app/node_modules/zebra.txt", "x")?
+        std.sys.write_text("/code/app/node_modules/.env", "x")?
+        std.sys.write_text("/code/app/node_modules/apple.txt", "x")?
+        assert strays() == ".env: may hold secrets; apple.txt: a loose file; zebra.txt: a loose file"
+    }
+}
+
+test "a package whose package.json is a link or can't be checked is a stray" {
+    provide { std.sys.MemFs } {
+        install()?
+        std.sys.Fs.remove("/code/app/node_modules/react/package.json")?
+        std.sys.Fs.symlink("/code/app/package.json", "/code/app/node_modules/react/package.json")?
+        assert strays() == "react: not an installed package"
+    }
+}
+
+/// Refuses to open the `@babel` folder.
+priv layer LockedScope: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir.ends_with("/@babel") { fail std.sys.io(.Denied, dir) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "a locked group of packages is a stray, and the project stays in the report" {
+    provide { std.sys.MemFs } {
+        install()?
+        provide { LockedScope } {
+            assert strays() == "@babel: couldn't look inside"
+            assert !report_on("/code")?.complete
+        }
+    }
+}
