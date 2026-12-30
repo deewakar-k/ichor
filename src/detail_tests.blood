@@ -47,7 +47,7 @@ test "the page gives the full path, the proof, the way back and the warning" {
   may be yours
   node_modules/lib   not an installed package
 
-  not checked yet: files saved in git or edited by hand.
+  not checked yet: packages edited by hand.
 
 
 """

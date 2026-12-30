@@ -36,6 +36,16 @@ priv fn find_strays(modules: str, marked: Vec<str>) -> Vec<Stray> needs { std.sy
     strays
 }
 
+/// Adds the files in `modules` that git is keeping. Not being able to tell counts as a stray too.
+priv fn add_saved_in_git(modules: str, mut strays: Vec<Stray>) needs { std.sys.Fs } {
+    try {
+        for path in saved_in_git(modules)? { strays.push(Stray { path: std.path.normalize(std.path.join(modules, path)), reason: "saved in git" }) }
+    } catch {
+        Doubt { reason } => strays.push(Stray { path: modules.clone(), reason: reason.clone() }),
+    }
+    std.sort.sort_by_key(mut strays) { s => s.path.clone() }
+}
+
 /// Adds the entry at `path` to `strays` unless it is an installed package or a link to one. A link
 /// is fine because only the link itself would move, never what it points to.
 priv fn check_package(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) needs { std.sys.Fs } {

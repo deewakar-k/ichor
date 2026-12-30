@@ -1,0 +1,147 @@
+/// The `REAL_` constants are complete index files written by git 2.51.0, one for each format. Each
+/// saves `package.json` and `src/app.js`, and all but `REAL_V2NONE` save two files in `node_modules`.
+namespace ichor
+
+const REAL_V2: str = "4449524300000002000000046b34fe8e1032b51b6b34fe8e1032b51b0100001204f09739000081a4000001f500000000000000012e65efe2a145dda7ee51d1741299f848e5bf752e001b6e6f64655f6d6f64756c65732f72656163742f696e6465782e6a73000000000000006b34fe8e1033ab5d6b34fe8e1033ab5d0100001204f0973a000081a4000001f5000000000000000163d8dbd40c23542e740659a7168a0ce3138ea748001b6e6f64655f6d6f64756c65732f72656163742f70617463682e6a73000000000000006b34fe8e1035b0f16b34fe8e1035b0f10100001204f0973c000081a4000001f500000000000000029e26dfeeb6e641a33dae4961196235bdb965b21b000c7061636b6167652e6a736f6e0000000000006b34fe8e103491d56b34fe8e103491d50100001204f0973b000081a4000001f500000000000000013410062ba67c5ed59b854387a8bc0ec012479368000a7372632f6170702e6a730000000000000000709f644c81696abbf6fc0f75240e38c5c7289508"
+const REAL_V2NONE: str = "4449524300000002000000026b34fe8e115e86326b34fe8e115e86320100001204f09778000081a4000001f500000000000000029e26dfeeb6e641a33dae4961196235bdb965b21b000c7061636b6167652e6a736f6e0000000000006b34fe8e115d81f16b34fe8e115d81f10100001204f09777000081a4000001f500000000000000013410062ba67c5ed59b854387a8bc0ec012479368000a7372632f6170702e6a730000000000000000d8b28ab6e0d3a48598c8f4d00eed0b40fed82849"
+const REAL_V3: str = "444952430000000300000005000000000000000000000000000000000000000000000000000081a4000000000000000000000000e69de29bb2d1d6434b8b29ae775ad8c2e48c5391400820006c617465722e6a7300000000000000006b34fe8e14a351176b34fe8e14a351170100001204f09822000081a4000001f500000000000000012e65efe2a145dda7ee51d1741299f848e5bf752e001b6e6f64655f6d6f64756c65732f72656163742f696e6465782e6a73000000000000006b34fe8e14a43f5f6b34fe8e14a43f5f0100001204f09823000081a4000001f5000000000000000163d8dbd40c23542e740659a7168a0ce3138ea748001b6e6f64655f6d6f64756c65732f72656163742f70617463682e6a73000000000000006b34fe8e14a5f4626b34fe8e14a5f4620100001204f09825000081a4000001f500000000000000029e26dfeeb6e641a33dae4961196235bdb965b21b000c7061636b6167652e6a736f6e0000000000006b34fe8e14a51d0d6b34fe8e14a51d0d0100001204f09824000081a4000001f500000000000000013410062ba67c5ed59b854387a8bc0ec012479368000a7372632f6170702e6a730000000000000000cd507be05e0f33bb88355aaf77607de212911c31"
+const REAL_V4: str = "4449524300000004000000046b34fe8e138519206b34fe8e138519200100001204f097e6000081a4000001f500000000000000012e65efe2a145dda7ee51d1741299f848e5bf752e001b006e6f64655f6d6f64756c65732f72656163742f696e6465782e6a73006b34fe8e138659466b34fe8e138659460100001204f097e7000081a4000001f5000000000000000163d8dbd40c23542e740659a7168a0ce3138ea748001b0870617463682e6a73006b34fe8e13888a4f6b34fe8e13888a4f0100001204f097e9000081a4000001f500000000000000029e26dfeeb6e641a33dae4961196235bdb965b21b000c1b7061636b6167652e6a736f6e006b34fe8e1387674b6b34fe8e1387674b0100001204f097e8000081a4000001f500000000000000013410062ba67c5ed59b854387a8bc0ec012479368000a0c7372632f6170702e6a7300be45da990dac439e94593b0f5c9843c4a98609a2"
+const REAL_SHA256: str = "4449524300000002000000046b34fe8e1274cd9c6b34fe8e1274cd9c0100001204f097aa000081a4000001f50000000000000001eb337bcee2061c5313c9a1392116b6c76039e9e30d71467ae359b36277e17dc7001b6e6f64655f6d6f64756c65732f72656163742f696e6465782e6a730000006b34fe8e1275e17d6b34fe8e1275e17d0100001204f097ab000081a4000001f50000000000000001a0bcd9a45d24c6a0e3748aa53f02e3a2c4cea32e0392feeb304a71a08a193e9b001b6e6f64655f6d6f64756c65732f72656163742f70617463682e6a730000006b34fe8e1277977a6b34fe8e1277977a0100001204f097ad000081a4000001f50000000000000002f1763e2b60578aec547424aecd0574d432968c9d845353fcdc2e1ecb809596d2000c7061636b6167652e6a736f6e00006b34fe8e1276b1fc6b34fe8e1276b1fc0100001204f097ac000081a4000001f50000000000000001d674aa2862d058bae61c7700a918d6f2716526080e17752e6dfda27d8bebae9f000a7372632f6170702e6a7300000000b1e96cbf1066742837df8203a254c01079eeec7f31953818ff175fc37d52388e"
+const REAL_SPLIT: str = "4449524300000002000000046b34fe8e15a791996b34fe8e15a791990100001204f0985e000081a4000001f500000000000000012e65efe2a145dda7ee51d1741299f848e5bf752e000000006b34fe8e15a8bb496b34fe8e15a8bb490100001204f0985f000081a4000001f5000000000000000163d8dbd40c23542e740659a7168a0ce3138ea748000000006b34fe8e15aab9606b34fe8e15aab9600100001204f09861000081a4000001f500000000000000029e26dfeeb6e641a33dae4961196235bdb965b21b000000006b34fe8e15a9b10e6b34fe8e15a9b10e0100001204f09860000081a4000001f500000000000000013410062ba67c5ed59b854387a8bc0ec012479368000000006c696e6b00000044e4dbbc26787b450dd6965b75b2340d74b87f9770000000000000000100000000000000000000000000000004000000020000000200000000000000000000000f000000001218c0523eebe451cfddffd9d255929f9936b33e"
+/// Also real: git moved every entry to a second file, so this one looks empty.
+const REAL_SPLIT_EMPTY: str = "4449524300000002000000006c696e6b0000003cdc0b28d25fd4b7227cf17a35051e54a797c5cc7b00000000000000010000000000000000000000000000000000000001000000000000000000000000dd84fe889a32b3a958bf6d62b6638d04d2c22d5e"
+
+priv fn unhex(text: str) -> Vec<u8> {
+    [(std.enc.hex_nibble(text.byte(i * 2)) ?? 0) * 16 + (std.enc.hex_nibble(text.byte(i * 2 + 1)) ?? 0) for i in 0..text.len() / 2]
+}
+
+/// A version 2 index holding `names`, which must be sorted.
+priv fn index_of(names: Vec<str>) -> Vec<u8> {
+    let b = std.bytes.Bytes.new()
+    b.push_str("DIRC")
+    b.push_u32_be(2)
+    b.push_u32_be(names.len().to_u32())
+    for name in names {
+        for _ in 0..60u64 { b.push_byte(0) }
+        b.push_byte(0)
+        b.push_byte(name.len().to_u8())
+        b.push_str(name)
+        for _ in 0..8 - (62 + name.len()) % 8 { b.push_byte(0) }
+    }
+    for _ in 0..20u64 { b.push_byte(0) }
+    b.view_of().to_vec()
+}
+
+priv fn add_repository(at: str, index: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$at/.git")?
+    std.sys.write_text("$at/.git/HEAD", "ref: refs/heads/main\n")?
+    std.sys.Fs.write("$at/.git/index", index)?
+}
+
+priv fn saved(folder: str) -> str needs { std.sys.Fs } {
+    try { std.text.join(saved_in_git(folder)?, " ") } catch { Doubt { reason } => "doubt: $reason" }
+}
+
+const MODULES: str = "/code/app/node_modules"
+
+test "files saved in node_modules are found in every format git writes" {
+    for index in [REAL_V2, REAL_V3, REAL_V4, REAL_SHA256] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all(MODULES)?
+            add_repository("/code/app", unhex(index))?
+            assert saved(MODULES) == "react/index.js react/patch.js"
+        }
+    }
+}
+
+test "nothing saved means nothing found" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(MODULES)?
+        assert saved(MODULES) == ""
+        add_repository("/code/app", unhex(REAL_V2NONE))?
+        assert saved(MODULES) == ""
+        std.sys.Fs.remove("/code/app/.git/index")?
+        assert saved(MODULES) == ""
+    }
+}
+
+test "a list that is split, cut short or not understood is doubt, never nothing" {
+    assert parse_index(unhex(REAL_SPLIT)) is .None
+    assert parse_index(unhex(REAL_SPLIT_EMPTY)) is .None
+    for index in [REAL_V2, REAL_V3, REAL_V4, REAL_SHA256, REAL_V2NONE] {
+        let whole = unhex(index)
+        assert parse_index(whole) is .Some(_)
+        for length in 0..whole.len() { assert parse_index(whole.slice(0, length)) is .None }
+        let future = whole.clone()
+        future[7] = 9
+        assert parse_index(future) is .None
+        let miscounted = whole.clone()
+        miscounted[11] = miscounted[11] + 1
+        assert parse_index(miscounted) is .None
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(MODULES)?
+        add_repository("/code/app", unhex(REAL_SPLIT))?
+        assert saved(MODULES) == "doubt: git's list of files can't be understood"
+    }
+}
+
+test "the repository can be further up, even above the scanned folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(MODULES)?
+        add_repository("/code", index_of(["app/node_modules/react/index.js", "app/node_modules_old/x.js", "other/node_modules/y.js"]))?
+        assert saved(MODULES) == "react/index.js"
+        add_repository("/", index_of(["code/app/node_modules/z.js"]))?
+        assert saved(MODULES) == "react/index.js"
+        std.sys.Fs.remove("/code/.git/HEAD")?
+        assert saved(MODULES) == "z.js"
+    }
+}
+
+test "worktrees and submodules keep their list elsewhere" {
+    for pointer in ["gitdir: /elsewhere/trees/app\n", "gitdir: ../../elsewhere/trees/app\n"] {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all(MODULES)?
+            std.sys.Fs.make_dir_all("/elsewhere/trees/app")?
+            std.sys.write_text("/elsewhere/trees/app/HEAD", "x")?
+            std.sys.Fs.write("/elsewhere/trees/app/index", index_of(["node_modules/a.js"]))?
+            std.sys.write_text("/code/app/.git", pointer)?
+            assert saved(MODULES) == "a.js"
+        }
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all(MODULES)?
+        std.sys.write_text("/code/app/.git", "gitdir: /gone\n")?
+        assert saved(MODULES).starts_with("doubt: ")
+        std.sys.write_text("/code/app/.git", "nonsense")?
+        assert saved(MODULES).starts_with("doubt: ")
+        std.sys.Fs.remove("/code/app/.git")?
+        std.sys.Fs.symlink("/elsewhere", "/code/app/.git")?
+        assert saved(MODULES).starts_with("doubt: ")
+    }
+}
+
+test "different capitals or accents still match, and a whole saved folder counts" {
+    let cases: Vec<(str, str, str)> = [
+        (MODULES, "Node_Modules/react/X.js", "react/X.js"),
+        (MODULES, "node_modules", "."), (MODULES, "node_modules/", "."),
+        ("/code/app/caf\u{e9}/node_modules", "cafe\u{301}/node_modules/a.js", "cafe\u{301}/node_modules/a.js"),
+    ]
+    for (folder, name, want) in cases {
+        provide { std.sys.MemFs } {
+            std.sys.Fs.make_dir_all(folder)?
+            add_repository("/code/app", index_of([name.clone()]))?
+            assert saved(folder) == want
+        }
+    }
+}
+
+test "files saved in git stop a plan and are named" {
+    provide { std.sys.MemFs } {
+        install()?
+        add_repository("/code/app", unhex(REAL_V2))?
+        assert strays() == "react/index.js: saved in git; react/patch.js: saved in git"
+        add_repository("/code/app", unhex(REAL_SPLIT))?
+        assert strays() == ".: git's list of files can't be understood"
+    }
+}

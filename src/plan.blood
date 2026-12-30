@@ -41,7 +41,7 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp) -> Pla
     for item in project.items {
         if item.contents.others > 0 { blockers.push("it holds something that isn't a file, a folder or a link") }
         if !item.strays.is_empty() { blockers.push("${counted(item.strays.len(), "thing")} inside may be yours") }
-        if !item.contents_checked { blockers.push("ichor hasn't checked yet for files saved in git or edited by hand") }
+        if !item.contents_checked { blockers.push("ichor hasn't checked yet for packages edited by hand") }
         if item.restore_command == "" { cautions.push("it isn't clear which command would get it back") }
         moves.push(PlannedMove {
             path: item.path.clone(),

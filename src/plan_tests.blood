@@ -1,7 +1,7 @@
 /// Plans are checked for what they promise and, above all, for refusing to look ready.
 namespace ichor
 
-const UNCHECKED: str = "ichor hasn't checked yet for files saved in git or edited by hand"
+const UNCHECKED: str = "ichor hasn't checked yet for packages edited by hand"
 
 /// A complete, old, fully checked project: the only kind that may ever be ready.
 priv fn checked_project() -> ProjectDetail {
@@ -113,7 +113,7 @@ test "the page says nothing moved, what would, what stays, and why not yet" {
   run it in     /code/old
 
   think first   the project changed 5 hours ago, so you may be using it
-  not ready     ichor hasn't checked yet for files saved in git or edited by hand
+  not ready     ichor hasn't checked yet for packages edited by hand
 
   this is only a plan. nothing was moved.
 
