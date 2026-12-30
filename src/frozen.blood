@@ -1,0 +1,110 @@
+/// Holds a plan to exactly what was there when it was made. Read-only.
+namespace ichor
+
+/// One thing in a folder, with everything that would betray a change or a swap.
+@derive(Eq)
+priv struct Seen {
+    path: str,
+    kind: std.sys.FileKind,
+    /// The disk and the serial number macOS gives each file. A copy never has the same pair.
+    dev: u64,
+    inode: u64,
+    len: u64,
+    modified: i64,
+    changed: i64,
+}
+
+/// A plan together with a picture of the folder it would move, taken before anything was checked.
+pub struct FrozenPlan {
+    pub plan: Plan,
+    priv dir: str,
+    priv target: str,
+    /// Everything in `target`, in path order. `None` when part of it couldn't be read.
+    priv seen: Option<Vec<Seen>>,
+}
+
+/// Plans the cleaning of `project`, found by scanning `dir`. `None` when there is no such project.
+pub fn freeze_plan(dir: str, project: str, now: std.time.Timestamp, home: str) -> Option<FrozenPlan> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    // The picture comes first, so a change made while the checks run is noticed later.
+    let target = std.path.normalize("${std.sys.Fs.resolve(dir)?}/$project/node_modules")
+    let seen = picture(target)
+    let detail = report_on(dir)?.project(project) ?? return .None
+    let plan = detail.plan(now, home)
+    for m in plan.moves { if std.path.normalize("${plan.root}/${m.path}") != target { return .None } }
+    .Some(FrozenPlan { plan, dir: dir.clone(), target, seen })
+}
+
+/// What is different now, in words, or `None` when everything is exactly as it was. Runs every
+/// check again, then takes the second picture last, as close as possible to acting.
+pub fn FrozenPlan.what_changed(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Option<str> needs { std.sys.Fs } {
+    let checked = recheck(frozen, now, home)
+    let name = std.path.relative(frozen.plan.root, frozen.target)
+    let .Some(before) = frozen.seen else { return .Some("$name couldn't be fully read") }
+    let .Some(after) = picture(frozen.target) else {
+        let gone = (try std.sys.Fs.stat(frozen.target)).ok() is .None
+        return .Some(if gone { "$name is gone" } else { "$name couldn't be read again" })
+    }
+    if first_difference(before, after) is .Some(found) {
+        return .Some("${std.path.relative(frozen.plan.root, found.path)} ${found.how}")
+    }
+    checked
+}
+
+/// Why the plan would come out differently now, or `None` when it wouldn't.
+priv fn recheck(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Option<str> needs { std.sys.Fs } {
+    try {
+        let detail = report_on(frozen.dir)?.project(frozen.plan.project) ?? return .Some("the project isn't there any more")
+        let plan = detail.plan(now, home)
+        if plan.root != frozen.plan.root { return .Some("the folder you scanned is somewhere else now") }
+        if !plan.ready { return .Some("it's no longer ready: ${plan.blockers[0]}") }
+        .None
+    } catch {
+        std.sys.IoError { kind, .. } => .Some("the folder you scanned can't be read: ${in_words(kind)}"),
+        NotDirectory { .. } => .Some("the folder you scanned isn't a folder any more"),
+    }
+}
+
+/// Everything at and below `target`, in path order, or `None` when any of it couldn't be read.
+priv fn picture(target: str) -> Option<Vec<Seen>> needs { std.sys.Fs } {
+    let seen: Vec<Seen> = []
+    let pending: Vec<str> = [target.clone()]
+    loop {
+        let path = pending.pop() ?? break
+        let st = (try std.sys.Fs.stat(path)).ok()?
+        if st.kind == .Dir {
+            for entry in (try std.sys.Fs.list(path)).ok()? { pending.push(std.path.join(path, entry.name)) }
+        }
+        seen.push(Seen { path, kind: st.kind, dev: st.dev, inode: st.inode, len: st.len, modified: st.modified.ns, changed: st.changed.ns })
+    }
+    std.sort.sort_by_key(mut seen) { s => s.path.clone() }
+    .Some(seen)
+}
+
+priv struct Difference { path: str, how: str }
+
+/// The difference that says the most. A file explains more than the folder around it, whose dates
+/// change along with it, and something new or gone explains more than something changed.
+priv fn first_difference(before: Vec<Seen>, after: Vec<Seen>) -> Option<Difference> {
+    // Not the same folder at all: whatever is inside doesn't matter.
+    if before[0].kind != after[0].kind || before[0].inode != after[0].inode || before[0].dev != after[0].dev {
+        return .Some(Difference { path: before[0].path.clone(), how: "changed" })
+    }
+    let best: Option<Difference> = .None
+    let best_rank: u64 = 9
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < before.len() || j < after.len() {
+        let gone = j == after.len() || (i < before.len() && before[i].path < after[j].path)
+        let new = !gone && (i == before.len() || after[j].path < before[i].path)
+        let it = if gone { before[i] } else { after[j] }
+        let how = if gone { "is gone" } else if new { "is new" } else if before[i] != after[j] { "changed" } else { "" }
+        let rank: u64 = if it.kind != .Dir { 0 } else if how == "changed" { 2 } else { 1 }
+        if how != "" && rank < best_rank {
+            best = .Some(Difference { path: it.path.clone(), how: how.clone() })
+            best_rank = rank
+        }
+        if !new { i += 1 }
+        if !gone { j += 1 }
+    }
+    best
+}

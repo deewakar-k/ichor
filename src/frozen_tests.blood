@@ -1,0 +1,122 @@
+/// On a real disk, because only a real disk gives files serial numbers and honest dates.
+namespace ichor
+
+/// A tidy project that is ready to clean, at `code/app`.
+priv fn make_ready(code: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$code/app/node_modules/react/lib")?
+    std.sys.Fs.make_dir_all("$code/app/node_modules/.bin")?
+    std.sys.write_text("$code/app/package.json", "{}")?
+    std.sys.write_text("$code/app/package-lock.json", "{\"packages\":{\"node_modules/react\":{}}}")?
+    std.sys.write_text("$code/app/node_modules/react/package.json", "{}")?
+    std.sys.write_text("$code/app/node_modules/react/lib/index.js", "original")?
+    std.sys.Fs.symlink("../react/lib/index.js", "$code/app/node_modules/.bin/react")?
+}
+
+/// Changes a file's contents but not its length, without replacing the file.
+priv fn write_in_place(file: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(file, .WriteOnlyNoFollow)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "ORIGINAL")?
+}
+
+/// Changes the project at `app` in the way `what` names.
+priv fn change(what: str, app: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let modules = "$app/node_modules"
+    match what {
+        "own code" => std.sys.write_text("$app/app.js", "new code")?,
+        "longer" => std.sys.write_text("$modules/react/lib/index.js", "longer than before")?,
+        "same length" => std.sys.write_text("$modules/react/lib/index.js", "ORIGINAL")?,
+        "in place" => write_in_place("$modules/react/lib/index.js")?,
+        "in place, old date" => {
+            let file = "$modules/react/lib/index.js"
+            let old = std.sys.Fs.stat(file)?.modified
+            write_in_place(file)?
+            std.sys.Fs.set_times(file, .Omit, .At { value: old })?
+        },
+        "locked folder" => std.sys.Fs.create_dir_mode("$modules/react/locked", 0)?,
+        "new file" => std.sys.write_text("$modules/react/new.js", "x")?,
+        "new folder" => std.sys.Fs.make_dir_all("$modules/react/empty")?,
+        "lost file" => std.sys.Fs.remove("$modules/react/lib/index.js")?,
+        "lost folder" => std.sys.Fs.remove_tree(modules)?,
+        "swapped folder" => {
+            std.sys.Fs.rename(modules, "$app/old")?
+            std.sys.Fs.make_dir_all(modules)?
+        },
+        "swapped for link" => {
+            std.sys.Fs.rename(modules, "$app/elsewhere")?
+            std.sys.Fs.symlink("$app/elsewhere", modules)?
+        },
+        "link moved" => {
+            std.sys.Fs.remove("$modules/.bin/react")?
+            std.sys.Fs.symlink("../react/package.json", "$modules/.bin/react")?
+        },
+        "lockfile" => std.sys.write_text("$app/package-lock.json", "{\"packages\":{}}")?,
+        "manifest" => std.sys.Fs.remove("$app/package.json")?,
+        _ => {},
+    }
+}
+
+/// Freezes a plan, changes the project, and returns what the plan noticed.
+priv fn after(what: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
+    defer std.r#test.TempDir.close_quiet(move work)
+    let home = "${work.path()}/me"
+    make_ready("$home/code")?
+    let .Some(frozen) = freeze_plan("$home/code", "app", today(), home)? else { return "no plan" }
+    if !frozen.plan.ready { return "not ready: ${std.text.join(frozen.plan.blockers, "; ")}" }
+    change(what, "$home/code/app")?
+    let answer = frozen.what_changed(today(), home) ?? "nothing"
+    // A locked folder would stop the workspace from being removed.
+    let _ = try std.sys.Fs.remove("$home/code/app/node_modules/react/locked")
+    answer
+}
+
+test "an untouched project is still as planned, and so is one whose own code changed" {
+    provide { std.sys.Host } { assert after("nothing")? == "nothing" && after("own code")? == "nothing" }
+}
+
+test "every kind of change inside is noticed and named" {
+    provide { std.sys.Host } {
+        let file = "app/node_modules/react/lib/index.js"
+        assert after("longer")? == "$file changed"
+        // Same length, so only the dates and the serial number can tell.
+        assert after("same length")? == "$file changed"
+        // The same file with the same length: now only the dates can tell, and one can't be faked.
+        assert after("in place")? == "$file changed"
+        assert after("in place, old date")? == "$file changed"
+        assert after("new file")? == "app/node_modules/react/new.js is new"
+        assert after("new folder")? == "app/node_modules/react/empty is new"
+        assert after("lost file")? == "$file is gone"
+        assert after("lost folder")? == "app/node_modules is gone"
+    }
+}
+
+test "a file or folder swapped for another is noticed" {
+    provide { std.sys.Host } {
+        assert after("swapped folder")? == "app/node_modules changed"
+        assert after("swapped for link")? == "app/node_modules changed"
+        assert after("link moved")? == "app/node_modules/.bin/react changed"
+    }
+}
+
+test "a project that is no longer ready says why" {
+    provide { std.sys.Host } {
+        assert after("lockfile")? == "it's no longer ready: 1 thing inside may be yours"
+        assert after("manifest")? == "the project isn't there any more"
+    }
+}
+
+test "a folder that can't be read is never called unchanged" {
+    provide { std.sys.Host } {
+        assert after("locked folder")? == "app/node_modules couldn't be read again"
+        let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let home = "${work.path()}/me"
+        make_ready("$home/code")?
+        change("locked folder", "$home/code/app")?
+        let .Some(frozen) = freeze_plan("$home/code", "app", today(), home)? else { assert false; return }
+        let answer = frozen.what_changed(today(), home) ?? "nothing"
+        std.sys.Fs.remove("$home/code/app/node_modules/react/locked")?
+        assert !frozen.plan.ready && answer == "app/node_modules couldn't be fully read"
+    }
+}

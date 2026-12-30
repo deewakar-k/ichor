@@ -1,0 +1,50 @@
+/// The harness shows a plan, waits for enter, and looks again.
+namespace ichor.dev_hold
+
+priv fn make_app() needs { std.sys.Env.TestControl, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Env.Test.set("HOME", "/Users/me")
+    std.sys.Fs.make_dir_all("/Users/me/code/app/node_modules/react")?
+    std.sys.write_text("/Users/me/code/app/package.json", "{}")?
+    std.sys.write_text("/Users/me/code/app/package-lock.json", "{\"packages\":{\"node_modules/react\":{}}}")?
+    std.sys.write_text("/Users/me/code/app/node_modules/react/package.json", "{}")?
+}
+
+/// Adds a file to the project while the harness waits for enter.
+priv layer Meddler: std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let _ = try std.sys.write_text("/Users/me/code/app/node_modules/react/new.js", "x")
+        std.sys.Stdio.read_in(mut into)?
+    }
+    ..
+}
+
+test "it waits for enter, then says the plan still holds" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        make_app()?
+        std.sys.Stdio.Capture.feed_text("\n")
+        assert run(["app", "/Users/me/code"]) == 0
+        assert std.sys.Stdio.Capture.stdin_left() == 0
+        let said = std.sys.Stdio.Capture.stdout_text()?
+        assert said.contains("  ready ") && said.ends_with("  still exactly as planned\n\n")
+    }
+}
+
+test "it refuses when something changed while it waited" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        make_app()?
+        std.sys.Stdio.Capture.feed_text("\n")
+        provide { Meddler } { assert run(["app", "/Users/me/code"]) == 1 }
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("  refused: app/node_modules/react/new.js is new\n\n")
+    }
+}
+
+test "it doesn't wait for a plan that isn't ready, or for a project that isn't there" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        make_app()?
+        std.sys.write_text("/Users/me/code/app/node_modules/mine.txt", "x")?
+        std.sys.Stdio.Capture.feed_text("\n")
+        assert run(["app", "/Users/me/code"]) == 1 && run(["nope", "/Users/me/code"]) == 1 && run(["app"]) == 2
+        assert std.sys.Stdio.Capture.stdin_left() == 1
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("  not ready ")
+    }
+}
