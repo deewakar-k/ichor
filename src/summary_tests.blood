@@ -11,7 +11,7 @@ priv fn sample() -> Report {
 }
 
 priv fn sample_project(path: str, bytes: u64, complete: bool) -> ReportProject {
-    ReportProject { path: path.clone(), items: [ReportItem { path: "$path/node_modules", kind: "dependencies", bytes, complete }] }
+    ReportProject { path: path.clone(), items: [ReportItem { path: "$path/node_modules", kind: "dependencies", bytes, complete, evidence: [], restore_command: "", restore_folder: "", contents_checked: false }] }
 }
 
 priv fn plain() -> Style { Style { color: false, unicode: true } }

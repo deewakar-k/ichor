@@ -1,8 +1,8 @@
 /// Finds proof for an app inside a shared workspace, where the lockfile sits further up. Read-only.
 namespace ichor
 
-/// The lockfile of the nearest workspace above `project` that lists it. Looks no higher than `within`.
-priv fn find_workspace_lockfile(project: str, within: str) -> str needs { std.sys.Fs } fails { Doubt } {
+/// Proof from the nearest workspace above `project` that lists it. Looks no higher than `within`.
+priv fn find_workspace_proof(project: str, within: str) -> Proof needs { std.sys.Fs } fails { Doubt } {
     let above = std.path.parent(project) ?? ""
     while above.len() >= within.len() && above != "" {
         if kind_beside(above, "package.json")? is .Some(_) {
@@ -10,8 +10,9 @@ priv fn find_workspace_lockfile(project: str, within: str) -> str needs { std.sy
                 if !lists(patterns, std.path.relative(above, project)) {
                     fail Doubt { reason: "the workspace above doesn't list this project" }
                 }
-                if lockfile_beside(above)? is .Some(name) { return name.clone() }
-                break
+                let lockfiles = lockfiles_in(above)?
+                if lockfiles.is_empty() { break }
+                return Proof { lockfiles, folder: above.clone() }
             }
         }
         above = std.path.parent(above) ?? ""

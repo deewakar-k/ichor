@@ -1,0 +1,84 @@
+/// One project from a report, for a person or a program to read before deciding anything.
+namespace ichor
+
+@derive(std.Json)
+pub struct ProjectDetail {
+    pub schema_version: u64,
+    /// The real location of the scanned folder. Every other path is relative to it.
+    pub root: str,
+    /// False when any part of this project could not be read. `issues` says what.
+    pub complete: bool,
+    pub project: ReportProject,
+    pub issues: Vec<Finding>,
+}
+
+/// The project at `path`, written the way the list shows it. Only an exact match counts.
+pub fn Report.project(report: Report, path: str) -> Option<ProjectDetail> {
+    let typed = without_trailing_slashes(path)
+    let wanted = if typed.starts_with("./") { typed[2..typed.len()].clone() } else { typed }
+    for project in report.projects {
+        if project.path != wanted { continue }
+        return .Some(ProjectDetail {
+            schema_version: report.schema_version,
+            root: report.root.clone(),
+            complete: project.complete(),
+            project: project.clone(),
+            issues: [issue.clone() for issue in report.issues if project.holds(issue.path)],
+        })
+    }
+    .None
+}
+
+/// Whether `path` is one of the project's measured folders or something inside one.
+priv fn ReportProject.holds(project: ReportProject, path: str) -> bool {
+    for item in project.items { if path == item.path || path.starts_with("${item.path}/") { return true } }
+    false
+}
+
+/// Projects a person may have meant by `path`. Suggestions only: nothing picks one for them.
+pub fn Report.similar(report: Report, path: str) -> Vec<str> {
+    if path == "" { return [] }
+    let wanted = std.text.ascii_lower_str(path)
+    [p.path.clone() for p in report.projects if std.text.ascii_lower_str(p.path).contains(wanted)]
+}
+
+pub fn ProjectDetail.to_json_line(detail: ProjectDetail) -> str { harmless_json(std.json.encode(detail)) }
+
+/// `detail` for a person to read.
+pub fn ProjectDetail.page(detail: ProjectDetail, s: Style) -> str {
+    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, std.text.escape_term_hazards(detail.project.path))}\n"
+    for item in detail.project.items {
+        let least = if item.complete { "" } else { paint(s, .Warn, "at least ") }
+        out.push("\n  ${std.path.file_name(item.path) ?? item.path}   $least${paint(s, .Key, human_size(item.bytes))}\n")
+        out.push("  ${detail.full_path(item.path)}\n\n")
+        for i in 0..item.evidence.len() {
+            push_fact(mut out, if i == 0 { "proof" } else { "" }, std.text.escape_term_hazards(item.evidence[i]), s)
+        }
+        if item.restore_command == "" {
+            push_fact(mut out, "get it back", paint(s, .Warn, "unclear: lockfiles from more than one tool"), s)
+        } else {
+            push_fact(mut out, "get it back", paint(s, .Strong, item.restore_command), s)
+            push_fact(mut out, "run it in", detail.full_path(item.restore_folder), s)
+        }
+        push_fact(mut out, "cost", "a fresh download: internet, and a login for any private packages", s)
+        if !item.contents_checked {
+            out.push("\n  ${paint(s, .Warn, "Not checked yet: your own files or edits inside this folder.")}\n")
+        }
+    }
+    if !detail.issues.is_empty() {
+        out.push("\n  ${paint(s, .Warn, "couldn't read")}\n")
+        for issue in detail.issues { out.push("  ${std.text.escape_term_hazards(issue.path)}   ${paint(s, .Dim, issue.reason)}\n") }
+    }
+    out.push("\n")
+    out
+}
+
+/// `path` from the root of the disk, safe to print.
+priv fn ProjectDetail.full_path(detail: ProjectDetail, path: str) -> str {
+    std.text.escape_term_hazards(std.path.normalize(std.path.join(detail.root, path)))
+}
+
+/// One `label   value` line, with values lined up.
+priv fn push_fact(mut out: str, label: str, value: str, s: Style) {
+    out.push("  ${paint(s, .Dim, label)}${std.text.repeat(" ", 14 - label.len())}$value\n")
+}

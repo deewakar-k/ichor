@@ -4,8 +4,8 @@ namespace ichor
 /// What the evidence says about one folder.
 @derive(Eq, Show)
 pub enum DependencyCheck {
-    /// Package-manager output. `lockfile` is the file that proves a package manager made it.
-    Recognized { lockfile: str },
+    /// Package-manager output. `lockfiles` in `folder` prove a package manager made it.
+    Recognized { lockfiles: Vec<str>, folder: str },
     /// Not enough evidence, so Ichor must leave it alone.
     Protected { reason: str },
 }
@@ -23,14 +23,18 @@ priv struct Doubt { reason: str }
 /// is looked for beside it, then in workspaces above it, but never above `within`.
 pub fn check_dependency_folder(path: str, within: str) -> DependencyCheck needs { std.sys.Fs } {
     try {
-        .Recognized { lockfile: find_proof(without_trailing_slashes(path), without_trailing_slashes(within))? }
+        let proof = find_proof(without_trailing_slashes(path), without_trailing_slashes(within))?
+        .Recognized { lockfiles: proof.lockfiles.clone(), folder: proof.folder.clone() }
     } catch {
         Doubt { reason } => .Protected { reason: reason.clone() },
     }
 }
 
-/// The lockfile that proves `folder` is package-manager output.
-priv fn find_proof(folder: str, within: str) -> str needs { std.sys.Fs } fails { Doubt } {
+/// Lockfiles, and the folder that holds them.
+priv struct Proof { lockfiles: Vec<str>, folder: str }
+
+/// What proves `folder` is package-manager output.
+priv fn find_proof(folder: str, within: str) -> Proof needs { std.sys.Fs } fails { Doubt } {
     if (std.path.file_name(folder) ?? "") != "node_modules" { fail Doubt { reason: "not named node_modules" } }
     let _ = real_folder_entries(folder) catch {
         std.sys.IoError { kind, .. } => fail Doubt { reason: "$kind" },
@@ -38,15 +42,35 @@ priv fn find_proof(folder: str, within: str) -> str needs { std.sys.Fs } fails {
     }
     let project = std.path.parent(folder) ?? ""
     let _ = read_manifest(project)?
-    lockfile_beside(project)? ?? find_workspace_lockfile(project, within)?
+    let lockfiles = lockfiles_in(project)?
+    if lockfiles.is_empty() { find_workspace_proof(project, within)? } else { Proof { lockfiles, folder: project } }
 }
 
-/// The first known lockfile in `project`, or `None` when it has none.
-priv fn lockfile_beside(project: str) -> Option<str> needs { std.sys.Fs } fails { Doubt } {
+/// Every known lockfile in `project`. More than one can mean the project changed tools.
+priv fn lockfiles_in(project: str) -> Vec<str> needs { std.sys.Fs } fails { Doubt } {
+    let found: Vec<str> = []
     for name in LOCKFILES {
-        if kind_beside(project, name)? == .Some(.File) { return .Some(name.clone()) }
+        if kind_beside(project, name)? == .Some(.File) { found.push(name.clone()) }
     }
-    .None
+    found
+}
+
+/// The command that reinstalls exactly what `lockfiles` describe. Empty when they belong to more
+/// than one tool, because running the wrong one would change the project.
+priv fn restore_command(lockfiles: Vec<str>) -> str {
+    let command = ""
+    for name in lockfiles {
+        let next = match name {
+            "package-lock.json" | "npm-shrinkwrap.json" => "npm ci",
+            "yarn.lock" => "yarn install",
+            "pnpm-lock.yaml" => "pnpm install",
+            "bun.lock" | "bun.lockb" => "bun install",
+            _ => return "",
+        }
+        if command != "" && command != next { return "" }
+        command = next
+    }
+    command
 }
 
 /// The contents of `project`'s `package.json`, once proven to be a regular file holding one JSON object.

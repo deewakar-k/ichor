@@ -1,0 +1,100 @@
+/// Pages and lookups for a single project.
+namespace ichor
+
+priv fn two_chats() -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    add_project("/code/clients/chat", 1_000)?
+    add_project("/code/experiments/chat", 2_000)?
+    report_on("/code")?
+}
+
+test "a project is found only by its exact path" {
+    provide { std.sys.MemFs } {
+        let r = two_chats()?
+        for path in ["clients/chat", "clients/chat/", "./clients/chat"] {
+            let .Some(found) = r.project(path) else { assert false; return }
+            assert found.project.path == "clients/chat" && found.project.items[0].bytes == 1_000
+        }
+        for path in ["chat", "clients", "clients/chat/node_modules", "CLIENTS/CHAT", "", "."] { assert r.project(path) is .None }
+    }
+}
+
+test "a near miss suggests every project it could mean" {
+    provide { std.sys.MemFs } {
+        let r = two_chats()?
+        assert std.text.join(r.similar("chat"), ", ") == "experiments/chat, clients/chat"
+        assert std.text.join(r.similar("CLIENT"), ", ") == "clients/chat"
+        assert r.similar("zebra").is_empty() && r.similar("").is_empty()
+    }
+}
+
+test "the page gives the full path, the proof, the way back and the warning" {
+    provide { std.sys.MemFs } {
+        let .Some(d) = two_chats()?.project("clients/chat") else { assert false; return }
+        assert d.page(plain()) == """
+
+  ichor   clients/chat
+
+  node_modules   1.0 KB
+  /code/clients/chat/node_modules
+
+  proof         clients/chat/package.json
+                clients/chat/yarn.lock
+  get it back   yarn install
+  run it in     /code/clients/chat
+  cost          a fresh download: internet, and a login for any private packages
+
+  Not checked yet: your own files or edits inside this folder.
+
+
+"""
+    }
+}
+
+test "two tools' lockfiles mean the page doesn't guess a command" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        std.sys.write_text("/code/app/package-lock.json", "{}")?
+        let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
+        assert d.page(plain()).contains("  get it back   unclear: lockfiles from more than one tool\n")
+        assert !d.page(plain()).contains("run it in")
+    }
+}
+
+test "only this project's problems are shown, and they make it incomplete" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        add_project("/code/app2", 10)?
+        std.sys.Fs.make_dir_all("/code/app/node_modules/locked")?
+        std.sys.Fs.make_dir_all("/code/locked")?
+        provide { LockedInReport } {
+            let r = report_on("/code")?
+            let .Some(bad) = r.project("app") else { assert false; return }
+            assert !bad.complete && bad.issues.len() == 1 && bad.issues[0].path == "app/node_modules/locked"
+            let page = bad.page(plain())
+            assert page.contains("  node_modules   at least 10 bytes\n")
+            assert page.contains("  couldn't read\n  app/node_modules/locked   Permission denied\n")
+            let .Some(good) = r.project("app2") else { assert false; return }
+            assert good.complete && good.issues.is_empty()
+        }
+    }
+}
+
+test "the scanned folder itself can be shown" {
+    provide { std.sys.MemFs } {
+        add_project("/code", 10)?
+        let .Some(d) = report_on("/code")?.project(".") else { assert false; return }
+        assert d.page(plain()).contains("  /code/node_modules\n") && d.page(plain()).contains("  run it in     /code\n")
+    }
+}
+
+test "hostile names are harmless on the page and exact in JSON" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-detail")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let name = "a\u{1b}[2J\n\u{202e}b"
+        add_project("${work.path()}/$name", 10)?
+        let .Some(d) = report_on(work.path())?.project(name) else { assert false; return }
+        for text in [d.page(plain()).replace("\n", ""), d.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
+        assert std.json.decode<ProjectDetail>(d.to_json_line())?.project.path == name
+    }
+}

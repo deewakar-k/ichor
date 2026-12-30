@@ -1,0 +1,43 @@
+/// Development harness for one project's page. Not part of the public `ichor` command.
+namespace ichor.dev_show
+
+/// Exit status: 0 shown, 1 not found or could not scan, 2 wrong arguments, 3 shown but incomplete.
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let words = [a.clone() for a in args if a != "--json"]
+    let json = args.len() == words.len() + 1
+    if words.len() != 2 || args.len() > 3 || words[0].starts_with("-") || words[1].starts_with("-") {
+        std.sys.Stdio.eprintln("usage: dev_show PROJECT FOLDER [--json]")
+        return 2
+    }
+    try {
+        let report = ichor.report_on(words[1])?
+        let .Some(detail) = report.project(words[0]) else {
+            print_not_found(report, words[0])
+            return 1
+        }
+        std.sys.Stdio.write_out(if json { "${detail.to_json_line()}\n" } else { detail.page(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }) })?
+        if detail.complete { 0 } else { 3 }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("cannot scan: $kind")
+            1
+        },
+        ichor.NotDirectory { kind } => {
+            std.sys.Stdio.eprintln("cannot scan: expected a folder, found a $kind")
+            1
+        },
+    }
+}
+
+/// Says nothing matched, and what might have been meant.
+priv fn print_not_found(report: ichor.Report, name: str) needs { std.sys.Stdio } {
+    let similar = report.similar(name)
+    let hint = if similar.is_empty() { "" } else { ". Did you mean:" }
+    std.sys.Stdio.eprintln("no project called ${std.text.escape_term_hazards(name)} here$hint")
+    for path in similar { std.sys.Stdio.eprintln("  ${std.text.escape_term_hazards(path)}") }
+    if !report.complete { std.sys.Stdio.eprintln("Some folders couldn't be read, so it may be in one of those.") }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    run(std.os.args())
+}

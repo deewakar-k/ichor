@@ -5,6 +5,9 @@ namespace ichor
 pub struct Project {
     pub path: str,
     pub dependencies: TreeSize,
+    /// The lockfiles that prove the dependency folder, and the folder they are in.
+    pub lockfiles: Vec<str>,
+    pub lockfile_folder: str,
 }
 
 /// A folder named `node_modules` that lacked evidence, so it was left out of every total.
@@ -60,8 +63,8 @@ priv fn search_entries(root: str, folder: str, entries: Vec<std.sys.DirEntry>, m
 priv fn record_dependencies(root: str, project: str, modules: str, mut scan: ProjectScan) needs { std.sys.Fs } {
     match check_dependency_folder(modules, root) {
         .Protected { reason } => scan.protected.push(ProtectedFolder { path: modules.clone(), reason: reason.clone() }),
-        .Recognized { .. } => try {
-            scan.projects.push(Project { path: project.clone(), dependencies: tree_size(modules)? })
+        .Recognized { lockfiles, folder } => try {
+            scan.projects.push(Project { path: project.clone(), dependencies: tree_size(modules)?, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone() })
         } catch {
             std.sys.IoError { kind, .. } => scan.skip(modules, "$kind"),
             NotDirectory { kind } => scan.skip(modules, "changed into a $kind during the scan"),

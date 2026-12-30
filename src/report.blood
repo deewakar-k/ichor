@@ -31,6 +31,15 @@ pub struct ReportItem {
     pub kind: str,
     pub bytes: u64,
     pub complete: bool,
+    /// The files that prove what this folder is.
+    pub evidence: Vec<str>,
+    /// The command that recreates the folder, or empty when Ichor can't tell which one is right.
+    pub restore_command: str,
+    /// Where to run it.
+    pub restore_folder: str,
+    /// Whether Ichor looked inside for the person's own files. While false, nothing here says the
+    /// folder is safe to remove.
+    pub contents_checked: bool,
 }
 
 @derive(std.Json)
@@ -62,11 +71,18 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
         let size = project.dependencies
         measured += size.bytes
         for u in size.unmeasured { issues.push(Finding { path: std.path.relative(dir, u.path), reason: u.reason.clone() }) }
+        let evidence: Vec<str> = [std.path.relative(dir, std.path.join(project.path, "package.json"))]
+        if project.lockfile_folder != project.path { evidence.push(std.path.relative(dir, std.path.join(project.lockfile_folder, "package.json"))) }
+        for name in project.lockfiles { evidence.push(std.path.relative(dir, std.path.join(project.lockfile_folder, name))) }
         let item = ReportItem {
             path: std.path.relative(dir, std.path.join(project.path, "node_modules")),
             kind: "dependencies",
             bytes: size.bytes,
             complete: size.unmeasured.is_empty(),
+            evidence,
+            restore_command: restore_command(project.lockfiles),
+            restore_folder: std.path.relative(dir, project.lockfile_folder),
+            contents_checked: false,
         }
         projects.push(ReportProject { path: std.path.relative(dir, project.path), items: [move item] })
     }
@@ -82,11 +98,14 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
     }
 }
 
-/// `report` as one line of JSON with nothing in it that a terminal would act on. JSON itself only
-/// escapes some control characters, so the rest become `\uXXXX`, which reads back unchanged.
-pub fn Report.to_json_line(report: Report) -> str {
+/// `report` as one line of JSON.
+pub fn Report.to_json_line(report: Report) -> str { harmless_json(std.json.encode(report)) }
+
+/// `json` with nothing in it that a terminal would act on. JSON itself only escapes some control
+/// characters, so the rest become `\uXXXX`, which reads back unchanged.
+priv fn harmless_json(json: str) -> str {
     let line = ""
-    for c in std.json.encode(report).chars() {
+    for c in json.chars() {
         if std.text.is_term_hazard(c) {
             line.push("\\u")
             std.text.push_hex_u64(mut line, c.to_u64(), 4)

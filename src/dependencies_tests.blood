@@ -3,7 +3,7 @@ namespace ichor
 
 priv fn verdict(path: str) -> str needs { std.sys.Fs } {
     match check_dependency_folder(path, path) {
-        .Recognized { lockfile } => "recognized by $lockfile",
+        .Recognized { lockfiles, .. } => "recognized by ${std.text.join(lockfiles, ", ")}",
         .Protected { reason } => "protected: $reason",
     }
 }

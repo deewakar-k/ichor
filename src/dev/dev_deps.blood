@@ -8,7 +8,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         return 2
     }
     let answer = match ichor.check_dependency_folder(args[0], args[0]) {
-        .Recognized { lockfile } => "dependency folder: found package.json and $lockfile beside it",
+        .Recognized { lockfiles, .. } => "dependency folder: found package.json and ${std.text.join(lockfiles, ", ")} beside it",
         .Protected { reason } => "protected: $reason",
     }
     try {
