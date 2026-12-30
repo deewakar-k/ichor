@@ -104,7 +104,8 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
             restore_command: restore_command(project.lockfiles),
             restore_folder: std.path.relative(dir, project.lockfile_folder),
             strays: [Finding { path: std.path.relative(dir, x.path), reason: x.reason.clone() } for x in project.strays],
-            contents_checked: false,
+            // Every inside check ran, but only over what could be read.
+            contents_checked: size.unmeasured.is_empty(),
         }
         projects.push(ReportProject { path: std.path.relative(dir, project.path), last_changed: if project.changed is .Some(t) { .Some(std.time.format_rfc3339(t)) } else { .None }, items: [move item] })
     }

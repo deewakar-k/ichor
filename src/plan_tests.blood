@@ -1,7 +1,7 @@
 /// Plans are checked for what they promise and, above all, for refusing to look ready.
 namespace ichor
 
-const UNCHECKED: str = "ichor hasn't checked yet for packages of your own"
+const UNCHECKED: str = "ichor couldn't check everything inside for files of your own"
 
 /// A complete, old, fully checked project: the only kind that may ever be ready.
 priv fn checked_project() -> ProjectDetail {
@@ -55,13 +55,13 @@ test "recent work and an unclear way back are cautions, not blockers" {
     assert std.text.join(p.cautions, "; ") == "the project changed 5 hours ago, so you may be using it; it isn't clear which command would get it back"
 }
 
-test "no plan made from a real scan is ready yet" {
+test "a package the lockfile doesn't list keeps a real plan from being ready" {
     provide { std.sys.MemFs } {
         add_project("/code/app", 10)?
         std.sys.write_text("/code/app/node_modules/lib/package.json", "{}")?
         let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
         let p = d.plan(today())
-        assert !p.ready && std.text.join(p.blockers, "; ") == UNCHECKED
+        assert !p.ready && std.text.join(p.blockers, "; ") == "1 thing inside may be yours"
         assert p.moves[0].contents == Contents { files: 2, folders: 1 }
     }
 }
@@ -91,7 +91,7 @@ test "a socket inside is counted and blocks the plan" {
         add_project("/code/app", 10)?
         provide { SocketInside } {
             let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-            assert d.project.items[0].contents.others == 1 && d.plan(today()).blockers.len() == 3
+            assert d.project.items[0].contents.others == 1 && d.plan(today()).blockers.len() == 2
         }
     }
 }
@@ -113,7 +113,7 @@ test "the page says nothing moved, what would, what stays, and why not yet" {
   run it in     /code/old
 
   think first   the project changed 5 hours ago, so you may be using it
-  not ready     ichor hasn't checked yet for packages of your own
+  not ready     ichor couldn't check everything inside for files of your own
 
   this is only a plan. nothing was moved.
 

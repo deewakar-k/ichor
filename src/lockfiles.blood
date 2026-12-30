@@ -1,0 +1,173 @@
+/// Reads which packages a lockfile lists, and finds installed ones it doesn't. Read-only.
+///
+/// Only names are compared. A different version is normal after pulling new code without
+/// reinstalling, and says nothing about whose package it is.
+namespace ichor
+
+/// The biggest real lockfiles are a few megabytes.
+const LOCKFILE_MAX_BYTES: u64 = 67_108_864
+
+/// The names in every lockfile of `lockfiles`, which are in `folder`.
+priv fn listed_packages(folder: str, lockfiles: Vec<str>) -> Set<str> needs { std.sys.Fs } fails { Doubt } {
+    let listed: Set<str> = Set.new()
+    for name in lockfiles {
+        let text = read_lockfile(std.path.join(folder, name))
+        let names: Option<Vec<str>> = match name {
+            "package-lock.json" | "npm-shrinkwrap.json" => npm_names(text),
+            "yarn.lock" => yarn_names(text),
+            "pnpm-lock.yaml" => pnpm_names(text),
+            "bun.lock" => bun_names(text),
+            // The older `bun.lockb` isn't text.
+            _ => .None,
+        }
+        let .Some(found) = names else { fail Doubt { reason: "$name can't be read" } }
+        for n in found { let _ = listed.insert(n.clone()) }
+    }
+    listed
+}
+
+/// The file's text. One that can't be read comes back as text no lockfile reader accepts.
+priv fn read_lockfile(path: str) -> str needs { std.sys.Fs } {
+    try { std.sys.Fs.read_regular_bounded_nofollow(path, LOCKFILE_MAX_BYTES)?.to_str()? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => "unreadable",
+    }
+}
+
+/// `react` from `react@19.0.0`, and `@babel/core` from `@babel/core@npm:^7`.
+priv fn name_before_version(text: str) -> Option<str> {
+    if text.len() < 2 { return .None }
+    let at = text.find_from("@", 1) ?? return .None
+    .Some(text[0..at].clone())
+}
+
+/// npm lists packages by where they are installed. Its oldest format nests them instead.
+priv fn npm_names(text: str) -> Option<Vec<str>> {
+    try {
+        let _ = std.json.Doc.parse(text)?
+        let top = std.json.Cursor.new(text)
+        if top.kind()? != .Object { return .None }
+        let names: Vec<str> = []
+        if top.opt_field("packages")? is .Some(found) {
+            let packages = found
+            while packages.next_field()? is .Some(field) {
+                let place = std.text.from_utf8_slice(field.key_raw)?.split("node_modules/")
+                if place.len() > 1 { names.push(place[place.len() - 1].clone()) }
+            }
+            return .Some(names)
+        }
+        if top.opt_field("dependencies")? is .Some(group) { add_nested(group, mut names)? }
+        .Some(names)
+    } catch { std.json.Bad { .. } | std.Malformed { .. } => .None }
+}
+
+/// Adds the names in `group`, and in the `dependencies` of each, however deep. Parsing has already
+/// refused text nested deeply enough to be a problem.
+priv fn add_nested(group: std.json.Cursor, mut names: Vec<str>) fails { std.json.Bad, std.Malformed } {
+    let rest = group
+    while rest.next_field()? is .Some(field) {
+        names.push(std.text.from_utf8_slice(field.key_raw)?)
+        if field.value.opt_field("dependencies")? is .Some(inner) { add_nested(inner, mut names)? }
+    }
+}
+
+/// Both Yarn formats start each package on an unindented line that ends in a colon.
+priv fn yarn_names(text: str) -> Option<Vec<str>> {
+    let names: Vec<str> = []
+    for line in text.lines() {
+        if line.trim() == "" || line.starts_with("#") || line.starts_with(" ") { continue }
+        if !line.ends_with(":") { return .None }
+        if line == "__metadata:" { continue }
+        for wanted in line[0..line.len() - 1].clone().replace("\"", "").split(", ") {
+            // The project's own folders are in the list too, but they aren't installed.
+            if !wanted.contains("@workspace:") { names.push(name_before_version(wanted)?) }
+        }
+    }
+    .Some(names)
+}
+
+/// pnpm lists packages as `name@version` under `packages:`. Formats before 6 wrote them differently.
+priv fn pnpm_names(text: str) -> Option<Vec<str>> {
+    let lines = text.lines()
+    if lines.is_empty() || !lines[0].starts_with("lockfileVersion: '") { return .None }
+    let version = lines[0].replace("lockfileVersion: '", "").split(".")
+    if (std.num.parse_u64(version[0]) ?? 0) < 6 { return .None }
+    let names: Vec<str> = []
+    let inside = false
+    for line in lines {
+        if line.trim() == "" { continue }
+        if !line.starts_with(" ") {
+            inside = line == "packages:"
+        } else if inside && !line.starts_with("   ") {
+            let entry = line.trim().replace("'", "")
+            names.push(name_before_version(if entry.starts_with("/") { entry[1..entry.len()].clone() } else { entry })?)
+        }
+    }
+    .Some(names)
+}
+
+/// Bun writes one package per line under `"packages"`, by where it is installed: `react/tiny` is the
+/// `tiny` inside `react`. It isn't quite JSON, because it allows a comma after the last item.
+priv fn bun_names(text: str) -> Option<Vec<str>> {
+    let names: Vec<str> = []
+    let inside = false
+    for line in text.lines() {
+        if !inside {
+            inside = line == "  \"packages\": {"
+        } else if line == "  }" || line == "  }," {
+            return .Some(names)
+        } else if line.starts_with("    \"") {
+            let end = line.find_from("\"", 5) ?? return .None
+            let place = line[5..end].clone().split("/")
+            let last = place[place.len() - 1].clone()
+            let scoped = place.len() > 1 && place[place.len() - 2].starts_with("@")
+            names.push(if scoped { "${place[place.len() - 2]}/$last" } else { last })
+        } else if line.trim() != "" { return .None }
+    }
+    .None
+}
+
+/// Paths of installed packages in `modules` whose names are not in `listed`.
+priv fn unlisted_packages(modules: str, listed: Set<str>) -> Vec<str> needs { std.sys.Fs } {
+    let unlisted: Vec<str> = []
+    let shelves: Vec<str> = [modules.clone()]
+    loop {
+        let shelf = shelves.pop() ?? break
+        for name in folders_in(shelf) {
+            let path = std.path.join(shelf, name)
+            if name.starts_with("@") {
+                for inner in folders_in(path) { check_listed("$name/$inner", std.path.join(path, inner), listed, mut shelves, mut unlisted) }
+            } else if name == ".pnpm" {
+                for inner in folders_in(path) { shelves.push("$path/$inner/node_modules") }
+            } else if !name.starts_with(".") {
+                check_listed(name, path, listed, mut shelves, mut unlisted)
+            }
+        }
+    }
+    unlisted.sort()
+    unlisted
+}
+
+/// Adds the package at `path` to `unlisted` unless `listed` has its name. Then queues the packages
+/// installed inside it, except ones it says it was published with, which few lockfiles mention.
+priv fn check_listed(name: str, path: str, listed: Set<str>, mut shelves: Vec<str>, mut unlisted: Vec<str>) needs { std.sys.Fs } {
+    if (kind_beside(path, "package.json") catch { Doubt { .. } => .None }) is .None { return }
+    if !listed.contains(name) {
+        unlisted.push(path.clone())
+    } else if !carries_others(path) {
+        shelves.push("$path/node_modules")
+    }
+}
+
+priv fn carries_others(package: str) -> bool needs { std.sys.Fs } {
+    try {
+        let manifest = std.json.Cursor.new(read_manifest(package)?)
+        for field in ["bundleDependencies", "bundledDependencies"] {
+            if manifest.opt_field(field)? is .Some(list) {
+                if list.kind()? == .Bool { return list.as_bool()? }
+                let items = list
+                if items.next_elem()? is .Some(_) { return true }
+            }
+        }
+        false
+    } catch { Doubt { .. } | std.json.Bad { .. } => false }
+}

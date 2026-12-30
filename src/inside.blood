@@ -16,7 +16,7 @@ const TOOL_NAMES: [str; 12] = [
 
 /// Everything in `modules` that may be the person's own, in path order. `marked` are the suspicious
 /// names already seen while measuring it.
-priv fn find_strays(modules: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+priv fn find_strays(modules: str, marked: Vec<str>, lockfiles: Vec<str>, lockfile_folder: str) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
     for entry in real_folder(modules)?.entries {
         let path = std.path.join(modules, entry.name)
@@ -34,6 +34,11 @@ priv fn find_strays(modules: str, marked: Vec<str>) -> Vec<Stray> needs { std.sy
     }
     add_saved_in_git(modules, mut strays)
     for path in find_edits(modules)? { strays.push(Stray { path: path.clone(), reason: "changed after it was installed" }) }
+    try {
+        for path in unlisted_packages(modules, listed_packages(lockfile_folder, lockfiles)?) { strays.push(Stray { path: path.clone(), reason: "your lockfile doesn't list it" }) }
+    } catch {
+        Doubt { reason } => strays.push(Stray { path: modules.clone(), reason: reason.clone() }),
+    }
     std.sort.sort_by_key(mut strays) { s => s.path.clone() }
     strays
 }

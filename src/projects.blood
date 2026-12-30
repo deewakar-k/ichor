@@ -86,7 +86,7 @@ priv fn record_dependencies(root: str, project: str, modules: str, mut scan: Pro
         .Recognized { lockfiles, folder } => try {
             let size = tree_size(modules)?
             scan.changes.push(Change { folder: modules.clone(), newest: if size.unmeasured.is_empty() { .Some(size.changed) } else { .None } })
-            let strays = find_strays(modules, size.marked)?
+            let strays = find_strays(modules, size.marked, lockfiles, folder)?
             scan.projects.push(Project { path: project.clone(), dependencies: size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), changed: .None, strays })
         } catch {
             std.sys.IoError { kind, .. } => scan.skip(modules, in_words(kind)),
