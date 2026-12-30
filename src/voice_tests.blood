@@ -1,0 +1,56 @@
+/// ichor speaks in lowercase. Only names, paths and units such as `MB` keep their capitals.
+namespace ichor
+
+/// Whether `text` has a capital letter once its units are taken out.
+priv fn has_capital(text: str) -> bool {
+    let rest = text.clone()
+    for unit in SIZE_UNITS { rest = rest.replace(" $unit", "") }
+    rest != std.text.ascii_lower_str(rest)
+}
+
+test "everything ichor says is lowercase" {
+    let pages: Vec<str> = []
+    let empty = sample()
+    empty.projects = []
+    pages.push(empty.summary(plain(), today()))
+
+    let r = sample()
+    r.complete = false
+    r.projects[1].items[0].complete = false
+    r.projects[1].last_changed = .None
+    pages.push(r.summary(plain(), today()))
+
+    let d = checked_project()
+    pages.push(d.page(plain(), today()))
+    pages.push(d.plan(today()).page(plain()))
+    d.complete = false
+    d.project.last_changed = .Some("2026-12-30T07:00:00Z")
+    d.issues = [Finding { path: "old/node_modules/locked", reason: "permission denied" }]
+    d.project.items[0].contents_checked = false
+    d.project.items[0].contents.others = 1
+    d.project.items[0].restore_command = ""
+    d.project.items[0].strays = [Finding { path: "old/node_modules/f$i", reason: "a loose file" } for i in 0..12u64]
+    pages.push(d.page(plain(), today()))
+    pages.push(d.plan(today()).page(plain()))
+    d.project.items = []
+    pages.push(d.plan(today()).page(plain()))
+    for page in pages { assert !has_capital(page) }
+}
+
+test "reasons found while scanning are lowercase too" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        std.sys.Fs.make_dir_all("/code/app/node_modules/lib/.git")?
+        std.sys.write_text("/code/app/node_modules/lib/.env", "x")?
+        std.sys.Fs.make_dir_all("/code/locked")?
+        std.sys.Fs.make_dir_all("/code/app/node_modules/locked")?
+        std.sys.Fs.make_dir_all("/code/photos/node_modules")?
+        provide { LockedInReport } {
+            let r = report_on("/code")?
+            assert r.issues.len() == 2 && r.protected.len() == 1 && r.projects[0].items[0].strays.len() == 4
+            for f in r.issues { assert !has_capital(f.reason) }
+            for f in r.protected { assert !has_capital(f.reason) }
+            for f in r.projects[0].items[0].strays { assert !has_capital(f.reason) }
+        }
+    }
+}

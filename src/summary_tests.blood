@@ -90,7 +90,7 @@ test "nothing found gives advice" {
     let r = sample()
     r.projects = []
     r.protected = []
-    assert r.summary(plain(), today()) == "\n  ichor   /code\n\n  No dependency folders found here.\n  Try a parent folder containing your projects.\n\n"
+    assert r.summary(plain(), today()) == "\n  ichor   /code\n\n  no dependency folders found here.\n  try a parent folder containing your projects.\n\n"
 }
 
 test "the summary cleans hostile names, and color changes no words" {

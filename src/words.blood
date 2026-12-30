@@ -1,0 +1,5 @@
+/// ichor's voice: plain words, always lowercase.
+namespace ichor
+
+/// Why the system refused, in lowercase like everything else ichor says.
+pub fn in_words(kind: std.sys.IoKind) -> str { std.text.ascii_lower_str("$kind") }

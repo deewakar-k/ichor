@@ -51,11 +51,11 @@ test "an incomplete total says so on both streams and exits 3" {
         }
         assert std.sys.Stdio.Capture.stdout_text()? == "3 bytes (incomplete)\n0 bytes (incomplete)\n"
         assert std.sys.Stdio.Capture.stderr_text()? == """
-1 item couldn't be read. The total covers only what was checked.
-  locked: Permission denied
-2 items couldn't be read. The total covers only what was checked.
-  locked: Permission denied
-  locked-too: Permission denied
+1 item couldn't be read. the total covers only what was checked.
+  locked: permission denied
+2 items couldn't be read. the total covers only what was checked.
+  locked: permission denied
+  locked-too: permission denied
 
 """
     }
@@ -70,6 +70,6 @@ test "a hostile folder name is shown as harmless text on one line" {
         let shown = std.sys.Stdio.Capture.stderr_text()?
         assert shown.lines().len() == 2
         for bad in ["\u{1b}", "\u{7}", "\u{202e}", "\u{9b}"] { assert !shown.contains(bad) }
-        assert shown.contains("é/locked: Permission denied")
+        assert shown.contains("é/locked: permission denied")
     }
 }

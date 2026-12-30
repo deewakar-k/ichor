@@ -26,7 +26,7 @@ test "says so when there is nothing to list" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         std.sys.Fs.make_dir_all("/code")?
         assert run(["/code"]) == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  No dependency folders found here.\n  Try a parent folder containing your projects.\n\n"
+        assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  no dependency folders found here.\n  try a parent folder containing your projects.\n\n"
     }
 }
 
@@ -47,7 +47,7 @@ test "an incomplete scan marks the project and the total, names what it missed a
         provide { LockedFolders } { assert run(["/code"]) == 3 }
 
         assert std.sys.Stdio.Capture.stdout_text()? == "\n  ichor   /code\n\n  app   10 bytes   ========================   100%   unknown   incomplete\n\n  at least 10 bytes in dependency folders across 1 project\n\n"
-        assert std.sys.Stdio.Capture.stderr_text()? == "2 items couldn't be read. Totals cover only what was checked.\n  app/node_modules/locked\\x1b[2J: Permission denied\n  locked-work: Permission denied\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "2 items couldn't be read. totals cover only what was checked.\n  app/node_modules/locked\\x1b[2J: permission denied\n  locked-work: permission denied\n"
     }
 }
 

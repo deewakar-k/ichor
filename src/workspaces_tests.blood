@@ -92,7 +92,7 @@ test "an unreadable lockfile beside the app is doubt, even inside a workspace" {
     provide { std.sys.MemFs } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         provide { UnreadableLockfile } {
-            assert report("/code") == admin_protected("couldn't check bun.lock: Permission denied")
+            assert report("/code") == admin_protected("couldn't check bun.lock: permission denied")
         }
     }
 }

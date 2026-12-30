@@ -52,7 +52,7 @@ pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.s
         try {
             search_entries(root, folder, real_folder(folder)?, mut scan, mut pending)
         } catch {
-            std.sys.IoError { kind, .. } => scan.skip(folder, "$kind"),
+            std.sys.IoError { kind, .. } => scan.skip(folder, in_words(kind)),
             NotDirectory { kind } => scan.skip(folder, "changed into a $kind during the scan"),
         }
     }
@@ -89,7 +89,7 @@ priv fn record_dependencies(root: str, project: str, modules: str, mut scan: Pro
             let strays = find_strays(modules, size.marked)?
             scan.projects.push(Project { path: project.clone(), dependencies: size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), changed: .None, strays })
         } catch {
-            std.sys.IoError { kind, .. } => scan.skip(modules, "$kind"),
+            std.sys.IoError { kind, .. } => scan.skip(modules, in_words(kind)),
             NotDirectory { kind } => scan.skip(modules, "changed into a $kind during the scan"),
         },
     }

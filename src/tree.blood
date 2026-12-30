@@ -46,7 +46,7 @@ pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoEr
         try {
             add_entries(folder, real_folder(folder)?, mut size, mut pending)
         } catch {
-            std.sys.IoError { kind, .. } => size.skip(folder, "$kind"),
+            std.sys.IoError { kind, .. } => size.skip(folder, in_words(kind)),
             NotDirectory { kind } => size.skip(folder, "changed into a $kind during the scan"),
         }
     }
@@ -67,7 +67,7 @@ priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending
                 size.contents.files += 1
                 size.changed = later(size.changed, file.modified)
             } catch {
-                std.sys.IoError { kind, .. } => size.skip(path, "$kind"),
+                std.sys.IoError { kind, .. } => size.skip(path, in_words(kind)),
                 NotRegularFile { kind } => size.skip(path, "changed into a $kind during the scan"),
             },
             .Dir => {

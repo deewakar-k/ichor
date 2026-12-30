@@ -39,7 +39,7 @@ test "an incomplete scan says so at the top, on the item, and in issues" {
             assert r.measured_bytes == 15
             assert !r.projects[0].items[0].complete
             assert r.projects[1].items[0].complete
-            assert std.text.join(["${i.path}=${i.reason}" for i in r.issues], ", ") == "app/node_modules/locked=Permission denied, locked=Permission denied"
+            assert std.text.join(["${i.path}=${i.reason}" for i in r.issues], ", ") == "app/node_modules/locked=permission denied, locked=permission denied"
         }
     }
 }

@@ -4,7 +4,7 @@ namespace ichor.dev_measure
 /// Exit status: 0 measured, 1 could not measure, 2 wrong arguments.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if args.len() != 1 {
-        std.sys.Stdio.eprintln("usage: dev_measure FILE")
+        std.sys.Stdio.eprintln("usage: dev_measure <file>")
         return 2
     }
     try {
@@ -13,7 +13,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         0
     } catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("cannot measure: $kind")
+            std.sys.Stdio.eprintln("cannot measure: ${ichor.in_words(kind)}")
             1
         },
         ichor.NotRegularFile { kind } => {

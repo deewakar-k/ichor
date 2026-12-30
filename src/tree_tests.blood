@@ -148,6 +148,6 @@ test "unread items come back in path order, each with its reason" {
         let seen = ["${std.path.relative(scan, item.path)}: ${item.reason}" for item in tree_size(scan)?.unmeasured]
         for name in ["b", "a", "c"] { std.sys.Fs.remove("$scan/$name")? }
 
-        assert std.text.join(seen, ", ") == "a: Permission denied, b: Permission denied, c: Permission denied"
+        assert std.text.join(seen, ", ") == "a: permission denied, b: permission denied, c: permission denied"
     }
 }

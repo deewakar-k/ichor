@@ -4,7 +4,7 @@ namespace ichor.dev_tree
 /// Exit status: 0 measured, 1 could not measure, 2 wrong arguments, 3 measured only in part.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if args.len() != 1 {
-        std.sys.Stdio.eprintln("usage: dev_tree FOLDER")
+        std.sys.Stdio.eprintln("usage: dev_tree <folder>")
         return 2
     }
     try {
@@ -16,7 +16,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         }
         let items = if skipped == 1 { "1 item" } else { "$skipped items" }
         std.sys.Stdio.write_out("${size.bytes} bytes (incomplete)\n")?
-        std.sys.Stdio.eprintln("$items couldn't be read. The total covers only what was checked.")
+        std.sys.Stdio.eprintln("$items couldn't be read. the total covers only what was checked.")
         for item in size.unmeasured {
             let name = std.text.escape_term_hazards(std.path.relative(args[0], item.path))
             std.sys.Stdio.eprintln("  $name: ${item.reason}")
@@ -24,7 +24,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         3
     } catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("cannot measure: $kind")
+            std.sys.Stdio.eprintln("cannot measure: ${ichor.in_words(kind)}")
             1
         },
         ichor.NotDirectory { kind } => {

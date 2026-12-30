@@ -15,7 +15,7 @@ test "explains a missing file on stderr and exits 1" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         assert run(["/missing.txt"]) == 1
         assert std.sys.Stdio.Capture.stdout_text()? == ""
-        assert std.sys.Stdio.Capture.stderr_text()? == "cannot measure: No such file or directory\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "cannot measure: no such file or directory\n"
     }
 }
 

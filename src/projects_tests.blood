@@ -96,6 +96,6 @@ test "locked folders are reported and the rest is still ranked, on a real disk" 
         std.sys.Fs.remove("$code/app/node_modules/locked")?
         std.sys.Fs.remove("$code/private")?
 
-        assert seen == "10 $code/app without 1\nunsearched $code/private: Permission denied"
+        assert seen == "10 $code/app without 1\nunsearched $code/private: permission denied"
     }
 }

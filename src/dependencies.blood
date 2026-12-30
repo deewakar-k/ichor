@@ -37,7 +37,7 @@ priv struct Proof { lockfiles: Vec<str>, folder: str }
 priv fn find_proof(folder: str, within: str) -> Proof needs { std.sys.Fs } fails { Doubt } {
     if (std.path.file_name(folder) ?? "") != "node_modules" { fail Doubt { reason: "not named node_modules" } }
     let _ = real_folder(folder) catch {
-        std.sys.IoError { kind, .. } => fail Doubt { reason: "$kind" },
+        std.sys.IoError { kind, .. } => fail Doubt { reason: in_words(kind) },
         NotDirectory { kind } => fail Doubt { reason: "expected a folder, found a $kind" },
     }
     let project = std.path.parent(folder) ?? ""
@@ -81,7 +81,7 @@ priv fn read_manifest(project: str) -> std.bytes.Bytes needs { std.sys.Fs } fail
         .Some(kind) => fail Doubt { reason: "package.json is a $kind" },
     }
     let bytes = std.sys.Fs.read_regular_bounded_nofollow(std.path.join(project, "package.json"), MANIFEST_MAX_BYTES) catch {
-        std.sys.IoError { kind, .. } => fail Doubt { reason: "couldn't read package.json: $kind" },
+        std.sys.IoError { kind, .. } => fail Doubt { reason: "couldn't read package.json: ${in_words(kind)}" },
     }
     let is_object = try { std.json.Doc.parse_bytes(bytes)?.root().kind() == .Object } catch { std.json.Bad { .. } => false }
     if !is_object { fail Doubt { reason: "package.json is not a valid manifest" } }
@@ -94,7 +94,7 @@ priv fn kind_beside(project: str, name: str) -> Option<std.sys.FileKind> needs {
         .Some(std.sys.Fs.stat(std.path.join(project, name))?.kind)
     } catch {
         std.sys.IoError { kind, .. } => {
-            if kind != .NotFound { fail Doubt { reason: "couldn't check $name: $kind" } }
+            if kind != .NotFound { fail Doubt { reason: "couldn't check $name: ${in_words(kind)}" } }
             .None
         },
     }

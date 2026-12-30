@@ -10,8 +10,8 @@ const BAR_WIDTH: u64 = 24
 pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Dim, std.text.escape_term_hazards(report.root))}\n\n"
     if report.projects.is_empty() {
-        out.push("  No dependency folders found here.\n")
-        out.push("  ${paint(s, .Dim, "Try a parent folder containing your projects.")}\n")
+        out.push("  no dependency folders found here.\n")
+        out.push("  ${paint(s, .Dim, "try a parent folder containing your projects.")}\n")
     } else {
         push_rows(mut out, report, s, now)
         let count = report.projects.len()

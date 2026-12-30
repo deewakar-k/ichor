@@ -25,7 +25,7 @@ test "a name that matches nothing exits 1 with suggestions and prints no answer"
         add_project("/code/clients/chat")?
         add_project("/code/experiments/chat")?
         assert run(["chat", "/code"]) == 1
-        assert std.sys.Stdio.Capture.stderr_text()? == "no project called chat here. Did you mean:\n  clients/chat\n  experiments/chat\n"
+        assert std.sys.Stdio.Capture.stderr_text()? == "no project called chat here. did you mean:\n  clients/chat\n  experiments/chat\n"
         std.sys.Stdio.Capture.clear_stderr()
         assert run(["zebra\u{1b}[2J", "/code", "--json"]) == 1
         assert std.sys.Stdio.Capture.stderr_text()? == "no project called zebra\\x1b[2J here\n"

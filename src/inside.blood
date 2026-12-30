@@ -17,7 +17,7 @@ const TOOL_NAMES: [str; 11] = [
 /// Everything in `modules` that doesn't look like installed packages, in path order. `marked` are
 /// the suspicious names already seen while measuring it.
 priv fn find_strays(modules: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a Git repository" } else { "may hold secrets" } } for path in marked]
+    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
     for entry in real_folder(modules)?.entries {
         let path = std.path.join(modules, entry.name)
         if is_tool_name(entry.name) { continue }

@@ -104,7 +104,7 @@ test "links never count as the folder, the manifest or the lockfile" {
 
 test "a missing folder is protected" {
     provide { std.sys.MemFs } {
-        assert verdict("/nowhere/node_modules") == "protected: No such file or directory"
+        assert verdict("/nowhere/node_modules") == "protected: no such file or directory"
     }
 }
 
@@ -122,7 +122,7 @@ test "evidence that cannot be read is doubt, so the folder is protected" {
         make_app("{}")?
         std.sys.write_text("/app/yarn.lock", "")?
         provide { UnreadableManifest } {
-            assert verdict("/app/node_modules") == "protected: couldn't check package.json: Permission denied"
+            assert verdict("/app/node_modules") == "protected: couldn't check package.json: permission denied"
         }
     }
 }

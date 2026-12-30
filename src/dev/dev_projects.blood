@@ -7,19 +7,19 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
     let options = [a.clone() for a in args if a.starts_with("-")]
     let json = options.len() == 1 && options[0] == "--json"
     if folders.len() != 1 || (!json && !options.is_empty()) {
-        std.sys.Stdio.eprintln("usage: dev_projects FOLDER [--json]")
+        std.sys.Stdio.eprintln("usage: dev_projects <folder> [--json]")
         return 2
     }
     try {
         let report = ichor.report_on(folders[0])?
         std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }, std.sys.Clock.wall()) })?
         if report.complete { return 0 }
-        std.sys.Stdio.eprintln("${count(report.issues.len(), "item")} couldn't be read. Totals cover only what was checked.")
+        std.sys.Stdio.eprintln("${count(report.issues.len(), "item")} couldn't be read. totals cover only what was checked.")
         for issue in report.issues { std.sys.Stdio.eprintln(finding_line(issue)) }
         3
     } catch {
         std.sys.IoError { kind, .. } => {
-            std.sys.Stdio.eprintln("cannot scan: $kind")
+            std.sys.Stdio.eprintln("cannot scan: ${ichor.in_words(kind)}")
             1
         },
         ichor.NotDirectory { kind } => {
