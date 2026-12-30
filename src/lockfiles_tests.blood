@@ -94,7 +94,7 @@ test "a tidy, fully listed, untouched project is ready at last" {
         install()?
         let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
         assert d.project.items[0].contents_checked
-        let p = d.plan(today())
+        let p = plan_at_home(d)
         assert p.ready && p.blockers.is_empty() && p.cautions.is_empty()
     }
 }
@@ -105,7 +105,7 @@ test "a project that couldn't be fully read is never called checked" {
         std.sys.Fs.make_dir_all("/code/app/node_modules/react/locked")?
         provide { LockedInReport } {
             let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-            assert !d.project.items[0].contents_checked && !d.plan(today()).ready
+            assert !d.project.items[0].contents_checked && !plan_at_home(d).ready
         }
     }
 }

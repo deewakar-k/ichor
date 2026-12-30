@@ -81,42 +81,45 @@ pub fn ReportProject.complete(project: ReportProject) -> bool {
     true
 }
 
-/// Scans `dir` and reports on it.
+/// Scans `dir` and reports on it. The scan runs on the folder's real location, so what is reported,
+/// and later judged, is exactly what was looked at.
 pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let scan = scan_projects(dir)?
-    let issues = [Finding { path: std.path.relative(dir, u.path), reason: u.reason.clone() } for u in scan.unsearched]
+    let _ = real_folder(without_trailing_slashes(dir))?
+    let root = std.sys.Fs.resolve(dir)?
+    let scan = scan_projects(root)?
+    let issues = [Finding { path: std.path.relative(root, u.path), reason: u.reason.clone() } for u in scan.unsearched]
     let projects: Vec<ReportProject> = []
     let measured: u64 = 0
     for project in scan.projects {
         let size = project.dependencies
         measured += size.bytes
-        for u in size.unmeasured { issues.push(Finding { path: std.path.relative(dir, u.path), reason: u.reason.clone() }) }
-        let evidence: Vec<str> = [std.path.relative(dir, std.path.join(project.path, "package.json"))]
-        if project.lockfile_folder != project.path { evidence.push(std.path.relative(dir, std.path.join(project.lockfile_folder, "package.json"))) }
-        for name in project.lockfiles { evidence.push(std.path.relative(dir, std.path.join(project.lockfile_folder, name))) }
+        for u in size.unmeasured { issues.push(Finding { path: std.path.relative(root, u.path), reason: u.reason.clone() }) }
+        let evidence: Vec<str> = [std.path.relative(root, std.path.join(project.path, "package.json"))]
+        if project.lockfile_folder != project.path { evidence.push(std.path.relative(root, std.path.join(project.lockfile_folder, "package.json"))) }
+        for name in project.lockfiles { evidence.push(std.path.relative(root, std.path.join(project.lockfile_folder, name))) }
         let item = ReportItem {
-            path: std.path.relative(dir, std.path.join(project.path, "node_modules")),
+            path: std.path.relative(root, std.path.join(project.path, "node_modules")),
             kind: "dependencies",
             bytes: size.bytes,
             complete: size.unmeasured.is_empty(),
             contents: size.contents,
             evidence,
             restore_command: restore_command(project.lockfiles),
-            restore_folder: std.path.relative(dir, project.lockfile_folder),
-            strays: [Finding { path: std.path.relative(dir, x.path), reason: x.reason.clone() } for x in project.strays],
+            restore_folder: std.path.relative(root, project.lockfile_folder),
+            strays: [Finding { path: std.path.relative(root, x.path), reason: x.reason.clone() } for x in project.strays],
             // Every inside check ran, but only over what could be read.
             contents_checked: size.unmeasured.is_empty(),
         }
-        projects.push(ReportProject { path: std.path.relative(dir, project.path), last_changed: if project.changed is .Some(t) { .Some(std.time.format_rfc3339(t)) } else { .None }, items: [move item] })
+        projects.push(ReportProject { path: std.path.relative(root, project.path), last_changed: if project.changed is .Some(t) { .Some(std.time.format_rfc3339(t)) } else { .None }, items: [move item] })
     }
     std.sort.sort_by_key(mut issues) { issue => issue.path.clone() }
     Report {
         schema_version: SCHEMA_VERSION,
-        root: std.sys.Fs.resolve(dir)?,
+        root,
         complete: issues.is_empty(),
         measured_bytes: measured,
         projects,
-        protected: [Finding { path: std.path.relative(dir, f.path), reason: f.reason.clone() } for f in scan.protected],
+        protected: [Finding { path: std.path.relative(root, f.path), reason: f.reason.clone() } for f in scan.protected],
         issues,
     }
 }

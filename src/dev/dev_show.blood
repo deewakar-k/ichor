@@ -20,7 +20,7 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
         let now = std.sys.Clock.wall()
         let style = ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }
         let text = if plan {
-            let p = detail.plan(now)
+            let p = detail.plan(now, ichor.home_folder())
             if json { "${p.to_json_line()}\n" } else { p.page(style) }
         } else if json { "${detail.to_json_line()}\n" } else { detail.page(style, now) }
         std.sys.Stdio.write_out(text)?

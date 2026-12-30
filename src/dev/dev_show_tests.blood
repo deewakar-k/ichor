@@ -58,7 +58,7 @@ test "--plan prints the plan as text or JSON and changes nothing" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         add_project("/code/app")?
         let .Some(d) = ichor.report_on("/code")?.project("app") else { assert false; return }
-        let want = d.plan(std.time.Timestamp { ns: 0 })
+        let want = d.plan(std.time.Timestamp { ns: 0 }, "")
         provide { NoChanges } {
             assert run(["app", "/code", "--plan"]) == 0
             assert std.sys.Stdio.Capture.stdout_text()? == want.page(ichor.Style { color: false, unicode: false })

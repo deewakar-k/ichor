@@ -1,0 +1,46 @@
+/// Decides where ichor may ever act. Looking is allowed anywhere, so this only limits plans.
+///
+/// It lists the few places that are allowed and refuses everything else, so a place nobody thought
+/// of is refused too.
+namespace ichor
+
+/// Where macOS keeps temporary folders. Each is shared, so only folders inside it are allowed.
+const TEMPORARY: [str; 2] = ["/private/tmp", "/private/var/folders"]
+
+/// Why nothing at `target` may be moved, or `None` when the place is fine. All three are real
+/// locations, with no links left in them. `root` is the folder the person scanned.
+priv fn risky_place(root: str, target: str, home: str) -> Option<str> {
+    if !home.starts_with("/") || home == "/" { return .Some("it isn't clear where your home folder is") }
+    if root == "/" || same_path(root, home) || path_inside(home, root) is .Some(_) {
+        return .Some("you scanned your whole home folder or more. scan a folder of projects instead")
+    }
+    let .Some(rest) = path_inside(target, home) else {
+        for folder in TEMPORARY {
+            if path_inside(target, folder) is .Some(rest) && rest.contains("/") { return .None }
+        }
+        return .Some("it's outside your home folder")
+    }
+    let parts = rest.split("/")
+    if parts[0] == "library" { return .Some("your library folder belongs to your apps") }
+    if parts[0] == ".trash" { return .Some("it's already in the trash") }
+    for part in parts { if part.starts_with(".") { return .Some("it's in a hidden folder, which usually belongs to a tool") } }
+    .None
+}
+
+/// What follows `folder/` in `path`, in lowercase, or `None` when `path` isn't inside `folder`.
+/// The Mac's disk ignores capitals, so `/users/ME` and `/Users/me` are the same place.
+priv fn path_inside(path: str, folder: str) -> Option<str> {
+    let low = std.text.ascii_lower_str(path)
+    let start = "${std.text.ascii_lower_str(folder)}/"
+    if low.starts_with(start) && low.len() > start.len() { .Some(low[start.len()..low.len()].clone()) } else { .None }
+}
+
+priv fn same_path(a: str, b: str) -> bool { std.text.ascii_lower_str(a) == std.text.ascii_lower_str(b) }
+
+/// The real location of the person's home folder, or empty when that isn't clear.
+pub fn home_folder() -> str needs { std.sys.Env, std.sys.Fs } {
+    let said = std.sys.Env.var("HOME") ?? return ""
+    let real = (try std.sys.Fs.resolve(said)).ok() ?? return ""
+    let found = (try std.sys.Fs.stat(real)).ok() ?? return ""
+    if found.kind == .Dir { real } else { "" }
+}

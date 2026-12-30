@@ -29,8 +29,8 @@ pub struct PlannedMove {
     pub strays: Vec<Finding>,
 }
 
-/// The plan for cleaning the project in `detail`.
-pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp) -> Plan {
+/// The plan for cleaning the project in `detail`. `home` is the real location of the person's home.
+pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: str) -> Plan {
     let project = detail.project
     let blockers: Vec<str> = []
     let cautions: Vec<str> = []
@@ -39,6 +39,8 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp) -> Pla
     if project.recent(now) { cautions.push("the project changed ${project.age(now)}, so you may be using it") }
     let moves: Vec<PlannedMove> = []
     for item in project.items {
+        let target = std.path.normalize(std.path.join(detail.root, item.path))
+        if risky_place(detail.root, target, home) is .Some(reason) { blockers.push(reason) }
         if item.contents.others > 0 { blockers.push("it holds something that isn't a file, a folder or a link") }
         if !item.strays.is_empty() { blockers.push("${counted(item.strays.len(), "thing")} inside may be yours") }
         if !item.contents_checked { blockers.push("ichor couldn't check everything inside for files of your own") }

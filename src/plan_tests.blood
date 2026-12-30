@@ -16,9 +16,16 @@ priv fn checked_project() -> ProjectDetail {
     }
 }
 
+/// The plan for `d` as if it had been scanned in the person's own `code` folder.
+priv fn plan_at_home(d: ProjectDetail) -> Plan {
+    let moved = d.clone()
+    moved.root = "/Users/me/code"
+    moved.plan(today(), "/Users/me")
+}
+
 test "a plan says exactly what would move" {
-    let p = checked_project().plan(today())
-    assert p.root == "/code" && p.project == "old" && p.moves.len() == 1
+    let p = plan_at_home(checked_project())
+    assert p.root == "/Users/me/code" && p.project == "old" && p.moves.len() == 1
     let m = p.moves[0].clone()
     assert m.path == "old/node_modules" && m.bytes == 5_200_000
     assert m.contents == Contents { files: 1_204, folders: 310, links: 12 }
@@ -40,7 +47,7 @@ test "each doubt alone keeps a plan from being ready" {
         (move odd, "it holds something that isn't a file, a folder or a link"), (move empty, "there is nothing to move"),
     ]
     for (detail, want) in cases {
-        let p = detail.plan(today())
+        let p = plan_at_home(detail)
         assert !p.ready
         assert std.text.join(p.blockers, "; ") == want
     }
@@ -50,7 +57,7 @@ test "recent work and an unclear way back are cautions, not blockers" {
     let d = checked_project()
     d.project.last_changed = .Some("2026-12-30T07:00:00Z")
     d.project.items[0].restore_command = ""
-    let p = d.plan(today())
+    let p = plan_at_home(d)
     assert p.ready
     assert std.text.join(p.cautions, "; ") == "the project changed 5 hours ago, so you may be using it; it isn't clear which command would get it back"
 }
@@ -60,7 +67,7 @@ test "a package the lockfile doesn't list keeps a real plan from being ready" {
         add_project("/code/app", 10)?
         std.sys.write_text("/code/app/node_modules/lib/package.json", "{}")?
         let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-        let p = d.plan(today())
+        let p = plan_at_home(d)
         assert !p.ready && std.text.join(p.blockers, "; ") == "1 thing inside may be yours"
         assert p.moves[0].contents == Contents { files: 2, folders: 1 }
     }
@@ -91,7 +98,7 @@ test "a socket inside is counted and blocks the plan" {
         add_project("/code/app", 10)?
         provide { SocketInside } {
             let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-            assert d.project.items[0].contents.others == 1 && d.plan(today()).blockers.len() == 2
+            assert d.project.items[0].contents.others == 1 && plan_at_home(d).blockers.len() == 2
         }
     }
 }
@@ -100,17 +107,17 @@ test "the page says nothing moved, what would, what stays, and why not yet" {
     let d = checked_project()
     d.project.items[0].contents_checked = false
     d.project.last_changed = .Some("2026-12-30T07:00:00Z")
-    assert d.plan(today()).page(plain()) == """
+    assert plan_at_home(d).page(plain()) == """
 
   ichor   plan for old
 
   would go to the trash
-  /code/old/node_modules
+  /Users/me/code/old/node_modules
   5.2 MB   1,204 files   310 folders   12 links
 
-  would stay    everything else in /code/old
+  would stay    everything else in /Users/me/code/old
   get it back   yarn install
-  run it in     /code/old
+  run it in     /Users/me/code/old
 
   think first   the project changed 5 hours ago, so you may be using it
   not ready     ichor couldn't check everything inside for files of your own
@@ -123,10 +130,10 @@ test "the page says nothing moved, what would, what stays, and why not yet" {
 
 test "a ready plan says so, and hostile names stay harmless" {
     let d = checked_project()
-    assert d.plan(today()).page(plain()).contains("  ready         nothing found that should stop it\n")
+    assert plan_at_home(d).page(plain()).contains("  ready         nothing found that should stop it\n")
     d.project.path = "x\u{1b}[2J"
     d.project.items[0].path = "x\u{1b}[2J/node_modules"
-    let p = d.plan(today())
+    let p = plan_at_home(d)
     for text in [p.page(plain()).replace("\n", ""), p.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
     assert std.json.decode<Plan>(p.to_json_line())?.moves[0].path == "x\u{1b}[2J/node_modules"
 }
@@ -134,13 +141,20 @@ test "a ready plan says so, and hostile names stay harmless" {
 test "strays stop a plan and are named, a few at a time" {
     let d = checked_project()
     d.project.items[0].strays = [Finding { path: "old/node_modules/wedding.jpg", reason: "a loose file" }]
-    let p = d.plan(today())
+    let p = plan_at_home(d)
     assert !p.ready && std.text.join(p.blockers, "; ") == "1 thing inside may be yours"
     assert p.page(plain()).contains("\n  may be yours\n  node_modules/wedding.jpg   a loose file\n")
 
     d.project.items[0].strays = [Finding { path: "old/node_modules/f${i + 10}", reason: "a loose file" } for i in 0..12u64]
-    let many = d.plan(today())
+    let many = plan_at_home(d)
     assert many.moves[0].strays.len() == 12 && many.blockers[0] == "12 things inside may be yours"
     let page = many.page(plain())
     assert page.contains("f19 ") && !page.contains("f20 ") && page.contains("  and 2 more\n")
+}
+
+test "a risky place stops a plan that is otherwise ready" {
+    let d = checked_project()
+    d.root = "/Library/app"
+    let p = d.plan(today(), "/Users/me")
+    assert !p.ready && std.text.join(p.blockers, "; ") == "it's outside your home folder"
 }

@@ -1,0 +1,73 @@
+namespace ichor
+
+const WHOLE: str = "you scanned your whole home folder or more. scan a folder of projects instead"
+const OUTSIDE: str = "it's outside your home folder"
+const LIBRARY: str = "your library folder belongs to your apps"
+const HIDDEN: str = "it's in a hidden folder, which usually belongs to a tool"
+const TRASH: str = "it's already in the trash"
+const UNCLEAR: str = "it isn't clear where your home folder is"
+
+/// The answer for `node_modules` of the project at `project`, found by scanning `root`.
+priv fn place(root: str, project: str, home: str) -> str { risky_place(root, "$project/node_modules", home) ?? "fine" }
+
+test "only the person's own folders and temporary ones may be cleaned" {
+    let cases: Vec<(str, str, str)> = [
+        ("/Users/me/Code", "/Users/me/Code/app", "fine"), ("/Users/me/Code/app", "/Users/me/Code/app", "fine"),
+        ("/Users/me/Desktop", "/Users/me/Desktop/My App", "fine"), ("/Users/me/Library-old", "/Users/me/Library-old/app", "fine"),
+        ("/private/tmp/x", "/private/tmp/x/app", "fine"), ("/private/var/folders/p1/T/x", "/private/var/folders/p1/T/x/app", "fine"),
+        ("/", "/Users/me/Code/app", WHOLE), ("/Users", "/Users/me/Code/app", WHOLE), ("/Users/me", "/Users/me/Code/app", WHOLE), ("/users/ME", "/users/ME/Code/app", WHOLE),
+        ("/usr/local", "/usr/local/app", OUTSIDE), ("/Library/x", "/Library/x/app", OUTSIDE), ("/System/x", "/System/x/app", OUTSIDE),
+        ("/Applications", "/Applications/A.app/app", OUTSIDE), ("/Volumes/disk", "/Volumes/disk/app", OUTSIDE), ("/opt/x", "/opt/x/app", OUTSIDE),
+        ("/Users/someone", "/Users/someone/app", OUTSIDE), ("/Users/me-two/x", "/Users/me-two/x/app", OUTSIDE), ("/private/var/db", "/private/var/db/app", OUTSIDE),
+        ("/private/tmpish/x", "/private/tmpish/x/app", OUTSIDE), ("/private/tmp", "/private/tmp", OUTSIDE),
+        ("/Users/me/Library", "/Users/me/Library/app", LIBRARY), ("/Users/me/library/x", "/Users/me/library/x/app", LIBRARY),
+        ("/Users/me/.vscode", "/Users/me/.vscode/extensions/app", HIDDEN), ("/Users/me/Code", "/Users/me/Code/.cache/app", HIDDEN),
+        ("/Users/me/.Trash", "/Users/me/.Trash/app", TRASH), ("/Users/me/.trash/x", "/Users/me/.trash/x/app", TRASH),
+    ]
+    for (root, project, want) in cases { assert place(root, project, "/Users/me") == want }
+}
+
+test "home folder rules win when the home folder is itself in a temporary one" {
+    assert place("/private/tmp/me/Code", "/private/tmp/me/Code/app", "/private/tmp/me") == "fine"
+    assert place("/private/tmp/me/Library", "/private/tmp/me/Library/app", "/private/tmp/me") == LIBRARY
+    assert place("/private/tmp/me/.nvm", "/private/tmp/me/.nvm/app", "/private/tmp/me") == HIDDEN
+}
+
+test "an unclear home folder allows nothing, not even temporary folders" {
+    for home in ["", "/", "relative/me"] {
+        assert place("/Users/me/Code", "/Users/me/Code/app", home) == UNCLEAR
+        assert place("/private/tmp/x", "/private/tmp/x/app", home) == UNCLEAR
+    }
+}
+
+test "the home folder is found by its real location" {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/Users/me")?
+        std.sys.Fs.symlink("/Users/me", "/home")?
+        assert home_folder() == ""
+        std.sys.Env.Test.set("HOME", "/home")
+        assert home_folder() == "/Users/me"
+        std.sys.Env.Test.set("HOME", "/nowhere")
+        assert home_folder() == ""
+    }
+}
+
+test "a scan reports and judges the real location, however the path was written" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-places")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let real = "${work.path()}/real"
+        add_project("$real/app", 10)?
+        std.sys.Fs.symlink(real, "${work.path()}/link")?
+        for written in ["$real", "$real/", "$real/app/..", "${work.path()}/link/.", "${work.path()}/link/app/.."] {
+            let r = report_on(written)?
+            assert r.root == real
+            assert r.projects.len() == 1 && r.projects[0].path == "app" && r.projects[0].items[0].path == "app/node_modules"
+        }
+        // A plain link is still refused, so nobody scans somewhere else by accident.
+        for written in ["${work.path()}/link", "${work.path()}/link/"] {
+            let answer = try { let _ = report_on(written)?; "scanned" } catch { NotDirectory { .. } => "refused", std.sys.IoError { .. } => "failed" }
+            assert answer == "refused"
+        }
+    }
+}
