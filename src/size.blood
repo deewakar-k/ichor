@@ -30,3 +30,14 @@ priv fn percent(bytes: u64, total: u64) -> str {
     let whole = (bytes.to_f64() / total.to_f64() * 100.0 + 0.5).to_u64()
     if whole == 0 { "<1%" } else { "$whole%" }
 }
+
+/// `n` with its noun, like `1,204 files` or `1 file`.
+priv fn counted(n: u64, noun: str) -> str {
+    let digits = "$n"
+    let out = ""
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    "$out $noun${if n == 1 { "" } else { "s" }}"
+}

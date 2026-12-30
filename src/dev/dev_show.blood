@@ -3,10 +3,12 @@ namespace ichor.dev_show
 
 /// Exit status: 0 shown, 1 not found or could not scan, 2 wrong arguments, 3 shown but incomplete.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let words = [a.clone() for a in args if a != "--json"]
-    let json = args.len() == words.len() + 1
-    if words.len() != 2 || args.len() > 3 || words[0].starts_with("-") || words[1].starts_with("-") {
-        std.sys.Stdio.eprintln("usage: dev_show PROJECT FOLDER [--json]")
+    let json = args.contains("--json")
+    let plan = args.contains("--plan")
+    let words = [a.clone() for a in args if a != "--json" && a != "--plan"]
+    let given = words.len() + (if json { 1 } else { 0 }) + (if plan { 1 } else { 0 })
+    if words.len() != 2 || args.len() != given || words[0].starts_with("-") || words[1].starts_with("-") {
+        std.sys.Stdio.eprintln("usage: dev_show PROJECT FOLDER [--plan] [--json]")
         return 2
     }
     try {
@@ -15,7 +17,13 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
             print_not_found(report, words[0])
             return 1
         }
-        std.sys.Stdio.write_out(if json { "${detail.to_json_line()}\n" } else { detail.page(ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }, std.sys.Clock.wall()) })?
+        let now = std.sys.Clock.wall()
+        let style = ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() }
+        let text = if plan {
+            let p = detail.plan(now)
+            if json { "${p.to_json_line()}\n" } else { p.page(style) }
+        } else if json { "${detail.to_json_line()}\n" } else { detail.page(style, now) }
+        std.sys.Stdio.write_out(text)?
         if detail.complete { 0 } else { 3 }
     } catch {
         std.sys.IoError { kind, .. } => {

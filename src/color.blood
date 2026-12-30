@@ -1,4 +1,4 @@
-/// Ichor's colors: Blood's own palette, and the rules for when to use it.
+/// ichor's colors: Blood's own palette, and the rules for when to use it.
 namespace ichor
 
 /// What the output may use to draw with.

@@ -6,7 +6,7 @@ namespace ichor
 pub enum DependencyCheck {
     /// Package-manager output. `lockfiles` in `folder` prove a package manager made it.
     Recognized { lockfiles: Vec<str>, folder: str },
-    /// Not enough evidence, so Ichor must leave it alone.
+    /// Not enough evidence, so ichor must leave it alone.
     Protected { reason: str },
 }
 

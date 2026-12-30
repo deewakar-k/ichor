@@ -50,7 +50,7 @@ pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timesta
     for item in detail.project.items {
         let least = if item.complete { "" } else { paint(s, .Warn, "at least ") }
         out.push("\n  ${std.path.file_name(item.path) ?? item.path}   $least${paint(s, .Key, human_size(item.bytes))}\n")
-        out.push("  ${detail.full_path(item.path)}\n\n")
+        out.push("  ${full_path(detail.root, item.path)}\n\n")
         push_fact(mut out, "last change", paint(s, if detail.project.recent(now) { .Warn } else { .Plain }, detail.project.age(now)), s)
         for i in 0..item.evidence.len() {
             push_fact(mut out, if i == 0 { "proof" } else { "" }, std.text.escape_term_hazards(item.evidence[i]), s)
@@ -59,7 +59,7 @@ pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timesta
             push_fact(mut out, "get it back", paint(s, .Warn, "unclear: lockfiles from more than one tool"), s)
         } else {
             push_fact(mut out, "get it back", paint(s, .Strong, item.restore_command), s)
-            push_fact(mut out, "run it in", detail.full_path(item.restore_folder), s)
+            push_fact(mut out, "run it in", full_path(detail.root, item.restore_folder), s)
         }
         push_fact(mut out, "cost", "a fresh download: internet, and a login for any private packages", s)
         if !item.contents_checked {
@@ -75,8 +75,8 @@ pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timesta
 }
 
 /// `path` from the root of the disk, safe to print.
-priv fn ProjectDetail.full_path(detail: ProjectDetail, path: str) -> str {
-    std.text.escape_term_hazards(std.path.normalize(std.path.join(detail.root, path)))
+priv fn full_path(root: str, path: str) -> str {
+    std.text.escape_term_hazards(std.path.normalize(std.path.join(root, path)))
 }
 
 /// One `label   value` line, with values lined up.

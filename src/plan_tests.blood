@@ -1,0 +1,131 @@
+/// Plans are checked for what they promise and, above all, for refusing to look ready.
+namespace ichor
+
+const UNCHECKED: str = "ichor hasn't checked inside for your own files yet"
+
+/// A complete, old, fully checked project: the only kind that may ever be ready.
+priv fn checked_project() -> ProjectDetail {
+    let item = ReportItem {
+        path: "old/node_modules", kind: "dependencies", bytes: 5_200_000, complete: true,
+        contents: Contents { files: 1_204, folders: 310, links: 12 },
+        evidence: ["old/package.json", "old/yarn.lock"], restore_command: "yarn install", restore_folder: "old", contents_checked: true,
+    }
+    ProjectDetail {
+        schema_version: 1, root: "/code", complete: true, issues: [],
+        project: ReportProject { path: "old", last_changed: .Some("2026-08-05T12:00:00Z"), items: [move item] },
+    }
+}
+
+test "a plan says exactly what would move" {
+    let p = checked_project().plan(today())
+    assert p.root == "/code" && p.project == "old" && p.moves.len() == 1
+    let m = p.moves[0].clone()
+    assert m.path == "old/node_modules" && m.bytes == 5_200_000
+    assert m.contents == Contents { files: 1_204, folders: 310, links: 12 }
+    assert m.restore_command == "yarn install" && m.restore_folder == "old"
+    assert p.ready && p.blockers.is_empty() && p.cautions.is_empty()
+}
+
+test "each doubt alone keeps a plan from being ready" {
+    let unchecked = checked_project()
+    unchecked.project.items[0].contents_checked = false
+    let unread = checked_project()
+    unread.complete = false
+    let odd = checked_project()
+    odd.project.items[0].contents.others = 1
+    let empty = checked_project()
+    empty.project.items = []
+    let cases: Vec<(ProjectDetail, str)> = [
+        (move unchecked, UNCHECKED), (move unread, "part of the project couldn't be read"),
+        (move odd, "it holds something that isn't a file, a folder or a link"), (move empty, "there is nothing to move"),
+    ]
+    for (detail, want) in cases {
+        let p = detail.plan(today())
+        assert !p.ready
+        assert std.text.join(p.blockers, "; ") == want
+    }
+}
+
+test "recent work and an unclear way back are cautions, not blockers" {
+    let d = checked_project()
+    d.project.last_changed = .Some("2026-12-30T07:00:00Z")
+    d.project.items[0].restore_command = ""
+    let p = d.plan(today())
+    assert p.ready
+    assert std.text.join(p.cautions, "; ") == "the project changed 5 hours ago, so you may be using it; it isn't clear which command would get it back"
+}
+
+test "no plan made from a real scan is ready yet" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
+        let p = d.plan(today())
+        assert !p.ready && std.text.join(p.blockers, "; ") == UNCHECKED
+        assert p.moves[0].contents == Contents { files: 1, folders: 1 }
+    }
+}
+
+test "everything inside is counted, links included, without following them" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        std.sys.Fs.make_dir_all("/code/app/node_modules/.bin")?
+        std.sys.Fs.symlink("../lib/index.js", "/code/app/node_modules/.bin/lib")?
+        std.sys.Fs.symlink("/code", "/code/app/node_modules/loop")?
+        assert first_item()?.contents == Contents { files: 1, folders: 2, links: 2 }
+    }
+}
+
+/// Lists one socket inside the dependency folder.
+priv layer SocketInside: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        let entries = std.sys.Fs.list(dir)?
+        if dir == "/code/app/node_modules" { entries.push(std.sys.DirEntry { name: "odd.sock", kind: .Other }) }
+        entries
+    }
+    ..
+}
+
+test "a socket inside is counted and blocks the plan" {
+    provide { std.sys.MemFs } {
+        add_project("/code/app", 10)?
+        provide { SocketInside } {
+            let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
+            assert d.project.items[0].contents.others == 1 && d.plan(today()).blockers.len() == 2
+        }
+    }
+}
+
+test "the page says nothing moved, what would, what stays, and why not yet" {
+    let d = checked_project()
+    d.project.items[0].contents_checked = false
+    d.project.last_changed = .Some("2026-12-30T07:00:00Z")
+    assert d.plan(today()).page(plain()) == """
+
+  ichor   plan for old
+
+  would go to the Trash
+  /code/old/node_modules
+  5.2 MB   1,204 files   310 folders   12 links
+
+  would stay    everything else in /code/old
+  get it back   yarn install
+  run it in     /code/old
+
+  think first   the project changed 5 hours ago, so you may be using it
+  not ready     ichor hasn't checked inside for your own files yet
+
+  This is only a plan. Nothing was moved.
+
+
+"""
+}
+
+test "a ready plan says so, and hostile names stay harmless" {
+    let d = checked_project()
+    assert d.plan(today()).page(plain()).contains("  ready         nothing found that should stop it\n")
+    d.project.path = "x\u{1b}[2J"
+    d.project.items[0].path = "x\u{1b}[2J/node_modules"
+    let p = d.plan(today())
+    for text in [p.page(plain()).replace("\n", ""), p.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
+    assert std.json.decode<Plan>(p.to_json_line())?.moves[0].path == "x\u{1b}[2J/node_modules"
+}

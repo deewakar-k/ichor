@@ -8,3 +8,8 @@ test "sizes are written for people, in units of 1000" {
     ]
     for (bytes, want) in cases { assert human_size(bytes) == want }
 }
+
+test "counts get separators and the right noun" {
+    let cases: Vec<(u64, str)> = [(0, "0 files"), (1, "1 file"), (999, "999 files"), (1_000, "1,000 files"), (50_400, "50,400 files"), (1_002_003, "1,002,003 files")]
+    for (n, want) in cases { assert counted(n, "file") == want }
+}

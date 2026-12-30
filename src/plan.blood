@@ -1,0 +1,86 @@
+/// What cleaning a project would do, worked out in full before anything is allowed to happen.
+/// A plan is only a description: nothing in this file can move, change or remove a file.
+namespace ichor
+
+@derive(std.Json)
+pub struct Plan {
+    pub schema_version: u64,
+    /// The real location of the scanned folder. Every other path is relative to it.
+    pub root: str,
+    pub project: str,
+    /// True only when `blockers` is empty.
+    pub ready: bool,
+    /// Why this plan must not be carried out.
+    pub blockers: Vec<str>,
+    /// What a person should think about first. These don't stop the plan.
+    pub cautions: Vec<str>,
+    pub moves: Vec<PlannedMove>,
+}
+
+/// One folder that would go to the Trash, with everything inside it.
+@derive(std.Json)
+pub struct PlannedMove {
+    pub path: str,
+    pub bytes: u64,
+    pub contents: Contents,
+    pub restore_command: str,
+    pub restore_folder: str,
+}
+
+/// The plan for cleaning the project in `detail`.
+pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp) -> Plan {
+    let project = detail.project
+    let blockers: Vec<str> = []
+    let cautions: Vec<str> = []
+    if project.items.is_empty() { blockers.push("there is nothing to move") }
+    if !detail.complete { blockers.push("part of the project couldn't be read") }
+    if project.recent(now) { cautions.push("the project changed ${project.age(now)}, so you may be using it") }
+    let moves: Vec<PlannedMove> = []
+    for item in project.items {
+        if item.contents.others > 0 { blockers.push("it holds something that isn't a file, a folder or a link") }
+        if !item.contents_checked { blockers.push("ichor hasn't checked inside for your own files yet") }
+        if item.restore_command == "" { cautions.push("it isn't clear which command would get it back") }
+        moves.push(PlannedMove {
+            path: item.path.clone(),
+            bytes: item.bytes,
+            contents: item.contents,
+            restore_command: item.restore_command.clone(),
+            restore_folder: item.restore_folder.clone(),
+        })
+    }
+    Plan {
+        schema_version: detail.schema_version,
+        root: detail.root.clone(),
+        project: project.path.clone(),
+        ready: blockers.is_empty(),
+        blockers,
+        cautions,
+        moves,
+    }
+}
+
+pub fn Plan.to_json_line(plan: Plan) -> str { harmless_json(std.json.encode(plan)) }
+
+/// `plan` for a person to read.
+pub fn Plan.page(plan: Plan, s: Style) -> str {
+    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "plan for ${std.text.escape_term_hazards(plan.project)}")}\n"
+    for m in plan.moves {
+        out.push("\n  ${paint(s, .Dim, "would go to the Trash")}\n")
+        out.push("  ${full_path(plan.root, m.path)}\n")
+        out.push("  ${paint(s, .Key, human_size(m.bytes))}   ${counted(m.contents.files, "file")}   ${counted(m.contents.folders, "folder")}")
+        if m.contents.links > 0 { out.push("   ${counted(m.contents.links, "link")}") }
+        if m.contents.others > 0 { out.push("   ${m.contents.others} of another kind") }
+        out.push("\n\n")
+        push_fact(mut out, "would stay", "everything else in ${full_path(plan.root, plan.project)}", s)
+        if m.restore_command != "" {
+            push_fact(mut out, "get it back", paint(s, .Strong, m.restore_command), s)
+            push_fact(mut out, "run it in", full_path(plan.root, m.restore_folder), s)
+        }
+    }
+    out.push("\n")
+    for caution in plan.cautions { push_fact(mut out, "think first", paint(s, .Warn, caution), s) }
+    for blocker in plan.blockers { push_fact(mut out, "not ready", paint(s, .Warn, blocker), s) }
+    if plan.ready { push_fact(mut out, "ready", "nothing found that should stop it", s) }
+    out.push("\n  This is only a plan. Nothing was moved.\n\n")
+    out
+}
