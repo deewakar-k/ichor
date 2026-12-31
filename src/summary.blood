@@ -113,6 +113,9 @@ priv fn kind_name(kind: str) -> str {
     if kind == DEPENDENCIES { return "project dependencies" }
     if kind == NEXT_OUTPUT { return "next.js output" }
     if kind == PACKAGE_CACHE { return "package caches" }
+    if kind == APP_CACHE { return "app caches" }
+    if kind == AI_SESSIONS { return "ai sessions" }
+    if kind == AI_MODELS { return "ai models" }
     std.text.escape_term_hazards(kind)
 }
 

@@ -30,10 +30,10 @@ pub struct Report {
 /// One folder that takes up space, and everything ichor knows about it.
 @derive(std.Json)
 pub struct ReportItem {
-    /// `dependencies`, `next_output` or `package_cache`.
+    /// `dependencies`, `next_output`, `package_cache`, `app_cache`, `logs`, `xcode`, `ai_sessions` or `ai_models`.
     pub kind: str,
     pub path: str,
-    /// What it belongs to: the project's folder, or the name of the tool.
+    /// What it belongs to: the project's folder, or the name of the tool or app.
     pub owner: str,
     /// When anything in the owner last changed, in UTC. Null when part of it could not be read,
     /// because then an older date would only be a guess.

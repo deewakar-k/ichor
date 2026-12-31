@@ -185,7 +185,7 @@ test "ichor's own moves don't make the next project look used, and somebody else
             std.sys.write_text("$home/code/app/packages/app/node_modules/react/bigger.js", "makes the inner one larger still, so that it is the one that goes first")?
             make_old("$home/code")?
             let now = std.sys.Clock.wall()
-            let report = report_on_home(home)?
+            let report = report_on_home(home, false)?
             report.judge(now, home)
             let batch = report.freeze()
             assert batch.len() == 2 && batch[0].item.owner == "code/app/packages/app"
@@ -230,7 +230,7 @@ test "a code folder replaced by a link is noticed, even when everything inside i
 test "a second look accepts no proof from the home folder either" {
     provide { std.sys.MemFs } {
         make_named("a")?
-        let report = report_on_home("/Users/me")?
+        let report = report_on_home("/Users/me", false)?
         report.judge(today(), "/Users/me")
         let batch = report.freeze()
         std.sys.Fs.rename("/Users/me/code/a/package-lock.json", "/Users/me/package-lock.json")?

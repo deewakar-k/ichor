@@ -8,9 +8,10 @@ const USUAL_FOLDERS: [str; 15] = ["code", "coding", "dev", "developer", "develop
 /// Why a link to somewhere else isn't counted.
 const FOLLOWS_NO_LINK: str = "a link, so ichor didn't follow it"
 
-/// Scans the usual code folders and the known caches in `home`, and nothing else there. Each code folder is
+/// Scans the usual code folders and the known caches in `home`, and nothing else there. With `everything`,
+/// it also measures what clean never takes, which can be slow. Each code folder is
 /// scanned as if it had been named, so nothing in `home` itself counts as proof. Paths in the report are relative to `home`.
-pub fn report_on_home(home: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+pub fn report_on_home(home: str, everything: bool) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let all = ProjectScan { projects: [], protected: [], unsearched: [], changes: [] }
     let searched: Vec<str> = []
     for entry in real_folder(home)?.entries {
@@ -30,6 +31,7 @@ pub fn report_on_home(home: str) -> Report needs { std.sys.Fs } fails { std.sys.
     std.sort.sort_by_key(mut searched) { name => name.clone() }
     let report = report_from(home, searched, all)
     add_caches(mut report, home)
+    if everything { add_known_places(mut report, home) }
     settle_report(mut report)
     report
 }

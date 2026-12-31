@@ -73,3 +73,11 @@ test "only npm's and bun's own cache folders are allowed among the hidden ones" 
     }
     assert cache_judged("/Users/me", ".npm/_cacache", "another tool") == .Some("only shown for now")
 }
+
+test "no known place sits inside another, so nothing is counted twice" {
+    let paths = [path.clone() for (_, _, path, _) in KNOWN_PLACES]
+    for (_, path) in CACHES { paths.push(path.clone()) }
+    let clashes: Vec<str> = []
+    for a in 0..paths.len() { for b in 0..paths.len() { if a != b && "${paths[a]}/".starts_with("${paths[b]}/") { clashes.push(paths[a].clone()) } } }
+    assert paths.len() == 34 && clashes.is_empty()
+}

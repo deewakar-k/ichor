@@ -1,0 +1,88 @@
+/// Storage ichor measures but doesn't clean: app caches, logs, Xcode and AI tools. Read-only, and only
+/// sizes come out of it: no name from inside any of these folders is ever reported.
+namespace ichor
+
+const APP_CACHE: str = "app_cache"
+const LOGS: str = "logs"
+const XCODE: str = "xcode"
+const AI_SESSIONS: str = "ai_sessions"
+const AI_MODELS: str = "ai_models"
+
+/// Places known to take up space: the kind, whose storage it is, where, and whether it must always stay.
+/// What always stays is the person's own work or can't be made again: conversations, models, app
+/// archives, simulators. Only the places that exist are reported.
+const KNOWN_PLACES: [(str, str, str, bool); 24] = [
+    (APP_CACHE, "chrome", "Library/Caches/Google/Chrome", false),
+    (APP_CACHE, "firefox", "Library/Caches/Firefox", false),
+    (APP_CACHE, "edge", "Library/Caches/Microsoft Edge", false),
+    (APP_CACHE, "brave", "Library/Caches/BraveSoftware/Brave-Browser", false),
+    (APP_CACHE, "spotify", "Library/Caches/com.spotify.client", false),
+    (APP_CACHE, "slack", "Library/Application Support/Slack/Cache", false),
+    (APP_CACHE, "discord", "Library/Application Support/discord/Cache", false),
+    (APP_CACHE, "vs code", "Library/Application Support/Code/Cache", false),
+    (APP_CACHE, "vs code", "Library/Application Support/Code/CachedData", false),
+    (APP_CACHE, "cursor", "Library/Application Support/Cursor/Cache", false),
+    (APP_CACHE, "cursor", "Library/Application Support/Cursor/CachedData", false),
+    (APP_CACHE, "opencode", ".cache/opencode", false),
+    (LOGS, "apps", "Library/Logs", false),
+    (XCODE, "xcode", "Library/Developer/Xcode/DerivedData", false),
+    (XCODE, "xcode", "Library/Developer/Xcode/iOS DeviceSupport", false),
+    (XCODE, "xcode", "Library/Developer/CoreSimulator/Caches", false),
+    (XCODE, "xcode", "Library/Developer/Xcode/Archives", true),
+    (XCODE, "xcode", "Library/Developer/CoreSimulator/Devices", true),
+    (AI_SESSIONS, "claude code", ".claude/projects", true),
+    (AI_SESSIONS, "codex", ".codex/sessions", true),
+    (AI_SESSIONS, "opencode", ".local/share/opencode", true),
+    (AI_MODELS, "ollama", ".ollama/models", true),
+    (AI_MODELS, "lm studio", ".lmstudio/models", true),
+    (AI_MODELS, "hugging face", ".cache/huggingface/hub", true),
+]
+
+/// Why the item at `path` stays, when it is one of the known places.
+priv fn why_shown(path: str) -> Option<str> {
+    for (_, _, known, kept) in KNOWN_PLACES { if known == path { return .Some(if kept { "ichor never cleans this" } else { "only shown for now" }) } }
+    .None
+}
+
+/// Adds every known place that exists in `home`, its real location, to `report`.
+priv fn add_known_places(mut report: Report, home: str) needs { std.sys.Fs } {
+    for (kind, owner, path, _) in KNOWN_PLACES {
+        let place = std.path.join(home, path)
+        try {
+            if !is_reached_directly(place)? {
+                report.protected.push(Finding { path: path.clone(), reason: FOLLOWS_NO_LINK })
+                continue
+            }
+            let size = tree_size(place)?
+            let complete = size.unmeasured.is_empty()
+            // Names inside can be private, so not even one that couldn't be read is told.
+            if !complete { report.issues.push(Finding { path: path.clone(), reason: "part of it couldn't be read" }) }
+            report.items.push(ReportItem {
+                kind: kind.clone(),
+                path: path.clone(),
+                owner: owner.clone(),
+                last_changed: if complete { .Some(std.time.format_rfc3339(size.changed)) } else { .None },
+                bytes: size.bytes,
+                complete,
+                contents: size.contents,
+                evidence: [],
+                restore_command: "",
+                restore_folder: "",
+                strays: [],
+                contents_checked: false,
+            })
+        } catch {
+            std.sys.IoError { kind: trouble, .. } => {
+                if trouble != .NotFound { report.issues.push(Finding { path: path.clone(), reason: in_words(trouble) }) }
+            },
+            NotDirectory { kind: found } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $found" }),
+        }
+    }
+}
+
+/// Whether `place` exists and no link leads to it. Fails when nothing is there.
+priv fn is_reached_directly(place: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.stat(place)?
+    // The Mac's disk ignores capitals, so a difference in those isn't a link.
+    std.text.ascii_lower_str(std.sys.Fs.resolve(place)?) == std.text.ascii_lower_str(place)
+}

@@ -44,10 +44,7 @@ priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.s
 priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs } {
     let place = std.path.join(home, path)
     try {
-        // Nothing there is the usual case, and nothing to talk about.
-        let _ = std.sys.Fs.stat(place)?
-        // The Mac's disk ignores capitals, so a difference in those isn't a link.
-        if std.text.ascii_lower_str(std.sys.Fs.resolve(place)?) != std.text.ascii_lower_str(place) {
+        if !is_reached_directly(place)? {
             report.protected.push(Finding { path: path.clone(), reason: FOLLOWS_NO_LINK })
             return
         }

@@ -92,7 +92,7 @@ priv fn scan(named: Option<str>, json: bool, verbose: bool) -> u8 needs { std.sy
             std.sys.Stdio.eprintln("it isn't clear where your home folder is. name a folder instead: ichor scan <folder>")
             return 1
         }
-        ichor.report_on_home(home)?
+        ichor.report_on_home(home, json || verbose)?
     }
     report.judge(std.sys.Clock.wall(), ichor.home_folder())
     let took = (std.sys.Clock.now() - started) / 1_000_000
@@ -127,7 +127,7 @@ priv fn clean(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.F
         std.sys.Stdio.eprintln("it isn't clear where your home folder is")
         return 1
     }
-    let report = ichor.report_on_home(home)?
+    let report = ichor.report_on_home(home, false)?
     report.judge(std.sys.Clock.wall(), home)
     // Frozen before it is shown, so what the person reads is what they say yes to.
     let batch = report.freeze()
