@@ -65,13 +65,25 @@ priv fn skip(mut scan: ProjectScan, path: str, reason: str) {
 /// Searches `dir` for projects. Trouble with `dir` itself fails; trouble below it is recorded.
 pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let root = without_trailing_slashes(dir)
+    scan_from(root, root, [])?
+}
+
+/// A folder ichor took something out of, and the date that gave it.
+priv struct Touched {
+    folder: str,
+    changed: std.time.Timestamp,
+}
+
+/// Searches `start`, looking for proof as far up as `root`. A date that only ichor's own move gave a
+/// folder, as listed in `ours`, doesn't count as somebody using the project.
+priv fn scan_from(root: str, start: str, ours: Vec<Touched>) -> ProjectScan needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let scan = ProjectScan { projects: [], protected: [], unsearched: [], changes: [] }
     let pending: Vec<str> = []
-    search_entries(root, root, real_folder(root)?, mut scan, mut pending)
+    search_entries(root, start, opened(start, ours)?, mut scan, mut pending)
     loop {
         let folder = pending.pop() ?? break
         try {
-            search_entries(root, folder, real_folder(folder)?, mut scan, mut pending)
+            search_entries(root, folder, opened(folder, ours)?, mut scan, mut pending)
         } catch {
             std.sys.IoError { kind, .. } => skip(mut scan, folder, in_words(kind)),
             NotDirectory { kind } => skip(mut scan, folder, "changed into a $kind during the scan"),
@@ -80,6 +92,13 @@ pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.s
     for i in 0..scan.projects.len() { scan.projects[i].changed = newest_change(scan.projects[i].path, scan.changes) }
     put_in_order(mut scan)
     scan
+}
+
+/// The folder at `dir`, without the date when that is only ichor's own doing.
+priv fn opened(dir: str, ours: Vec<Touched>) -> Folder needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let folder = real_folder(dir)?
+    for t in ours { if t.folder == dir && t.changed == folder.changed { folder.changed = std.time.Timestamp { ns: 0 } } }
+    folder
 }
 
 /// Adds what `other`, a scan of a separate folder, found.

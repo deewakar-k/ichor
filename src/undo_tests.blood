@@ -21,8 +21,8 @@ test "undo puts every folder back, and the project is ready again" {
         assert undone() == "moved to ${modules_of("b")}; moved to ${modules_of("a")}"
         assert std.sys.Fs.stat(modules_of("a"))?.inode == before
         assert std.sys.Fs.exists("${modules_of("a")}/react/package.json")? && !std.sys.Fs.exists("/Users/me/.Trash/node_modules a")?
-        let .Some(again) = freeze_plan("/Users/me/code", "a", today(), "/Users/me")? else { assert false; return }
-        assert again.plan.ready
+        let .Some(again) = freeze_one("/Users/me/code", "a", today(), "/Users/me")? else { assert false; return }
+        assert again.item.left_alone is .None
     }
 }
 
@@ -31,7 +31,7 @@ test "a second undo does nothing, and never reaches for an older clean" {
         assert last_clean("/Users/me") is .Nothing { reason: "nothing has been cleaned yet" }
         assert receipt_for("older", false)?.complete
         make_named("newer")?
-        let .Some(p) = freeze_plan("/Users/me/code", "newer", today(), "/Users/me")? else { assert false; return }
+        let .Some(p) = freeze_one("/Users/me/code", "newer", today(), "/Users/me")? else { assert false; return }
         let later = std.time.Timestamp { ns: today().ns + 1 }
         assert carry_out([p.clone()], later, "/Users/me").complete
         assert undone() == "moved to ${modules_of("newer")}"
@@ -44,7 +44,7 @@ test "a clean where nothing moved doesn't hide the one before it" {
     provide { std.sys.MemFs, PretendTrash } {
         assert receipt_for("a", false)?.complete
         make_named("refused")?
-        let .Some(p) = freeze_plan("/Users/me/code", "refused", today(), "/Users/me")? else { assert false; return }
+        let .Some(p) = freeze_one("/Users/me/code", "refused", today(), "/Users/me")? else { assert false; return }
         assert !carry_out([p.clone()], std.time.Timestamp { ns: today().ns + 1 }, "/Users/me").complete
         assert undone() == "moved to ${modules_of("a")}"
     }
@@ -171,5 +171,5 @@ test "the undo receipt says where things are" {
     assert undo_page(r, plain()).ends_with("  nothing was put back.\n\n")
     // A folder of empty files is still a folder that moved.
     let empty = Receipt { complete: true, moved_bytes: 0, journal: "1", problem: .None, lines: [line("/x", 0, .Moved { landed: "/x" })] }
-    assert undo_page(empty, plain()).ends_with("  0 bytes is back where it was.\n\n") && receipt_page(empty, plain()).contains("  0 bytes moved.")
+    assert undo_page(empty, plain()).ends_with("  0 bytes is back where it was.\n\n")
 }

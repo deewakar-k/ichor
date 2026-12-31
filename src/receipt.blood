@@ -1,4 +1,4 @@
-/// Carries out frozen plans and reports honestly on each one. The trash itself is a service, so
+/// Moves a frozen batch and reports honestly on each item. The trash itself is a service, so
 /// tests use a pretend one. No real one exists yet.
 namespace ichor
 
@@ -48,41 +48,42 @@ pub struct Receipt {
 
 const NO_JOURNAL: str = "ichor couldn't write its journal, so it stopped"
 
-/// Carries out `plans` while holding the lock.
-pub fn carry_out(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
-    // Plans that were never ready are explained without leaving anything behind.
+/// Moves `batch` to the trash while holding the lock.
+pub fn carry_out(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+    // A batch that can't move anything is explained without leaving anything behind.
     let any_ready = false
-    for frozen in plans { if may_run(frozen) { any_ready = true } }
-    if !any_ready { return carry_out_alone(plans, now, home) }
+    for frozen in batch { if frozen.item.left_alone is .None { any_ready = true } }
+    if !any_ready { return carry_out_alone(batch, now, home) }
     try {
         let held = take_lock(home)?
         defer std.sys.Fs.close_quiet(move held)
-        carry_out_alone(plans, now, home)
+        carry_out_alone(batch, now, home)
     } catch {
         Locked { reason } => {
-            let lines = [ReceiptLine { path: p.target.clone(), bytes: bytes_of(p.plan), outcome: .Skipped { reason: reason.clone() } } for p in plans]
+            let lines = [ReceiptLine { path: f.target.clone(), bytes: f.item.bytes, outcome: .Skipped { reason: reason.clone() } } for f in batch]
             Receipt { complete: false, moved_bytes: 0, journal: "", problem: .Some(reason.clone()), lines }
         },
     }
 }
 
-/// Carries out `plans` in order, writing the journal before and after each move. A folder that can't
-/// be moved doesn't stop the next one, but a journal that can't be written stops everything.
-priv fn carry_out_alone(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+/// Moves `batch` in order, writing the journal before and after each move. A folder that can't be
+/// moved doesn't stop the next one, but a journal that can't be written stops everything.
+priv fn carry_out_alone(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, Trash } {
     let journal = Journal { version: JOURNAL_VERSION, id: new_journal_id(now, home), entries: [] }
-    for frozen in plans {
+    for frozen in batch {
         let id = identity(frozen.target) ?? std.sys.FileId { dev: 0, low: 0 }
         let parent = identity(std.path.parent(frozen.target) ?? "/") ?? std.sys.FileId { dev: 0, low: 0 }
-        journal.entries.push(JournalEntry { path: frozen.target.clone(), bytes: bytes_of(frozen.plan), dev: id.dev, inode: id.low, parent_dev: parent.dev, parent_inode: parent.low, state: .Planned })
+        journal.entries.push(JournalEntry { path: frozen.target.clone(), bytes: frozen.item.bytes, dev: id.dev, inode: id.low, parent_dev: parent.dev, parent_inode: parent.low, state: .Planned })
     }
     let problem: Option<str> = .None
     let tried = false
-    for i in 0..plans.len() {
+    let ours: Vec<Touched> = []
+    for i in 0..batch.len() {
         if problem is .Some(_) {
             journal.entries[i].state = .Skipped { reason: NO_JOURNAL }
             continue
         }
-        if reason_to_skip(plans[i], now, home) is .Some(reason) {
+        if reason_to_skip(batch[i], now, home, ours) is .Some(reason) {
             journal.entries[i].state = .Skipped { reason }
             continue
         }
@@ -93,7 +94,11 @@ priv fn carry_out_alone(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: s
             continue
         }
         tried = true
-        journal.entries[i].state = move_one(plans[i].target, std.sys.FileId { dev: journal.entries[i].dev, low: journal.entries[i].inode })
+        journal.entries[i].state = move_one(batch[i].target, std.sys.FileId { dev: journal.entries[i].dev, low: journal.entries[i].inode })
+        if journal.entries[i].state is .Moved(_) {
+            let around = std.path.parent(batch[i].target) ?? "/"
+            if (try std.sys.Fs.stat(around)).ok() is .Some(st) { ours.push(Touched { folder: around, changed: st.modified }) }
+        }
         if !journal_saved(journal, home) { problem = .Some("ichor couldn't record its last move, so it stopped. see above for where it is") }
     }
     // Folders skipped after the last move are worth recording too, but nothing depends on it.
@@ -107,10 +112,10 @@ priv fn carry_out_alone(plans: Vec<FrozenPlan>, now: std.time.Timestamp, home: s
 
 priv fn journal_saved(journal: Journal, home: str) -> bool needs { std.sys.Fs } { (try save_journal(journal, home)).is_ok() }
 
-/// Why `frozen` must not be carried out after all.
-priv fn reason_to_skip(frozen: FrozenPlan, now: std.time.Timestamp, home: str) -> Option<str> needs { std.sys.Fs } {
-    if !may_run(frozen) { return .Some(frozen.plan.blockers[0].clone()) }
-    if frozen.what_changed(now, home) is .Some(what) { return .Some(what) }
+/// Why `frozen` must not be moved after all.
+priv fn reason_to_skip(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs } {
+    if frozen.item.left_alone is .Some(reason) { return .Some(reason.clone()) }
+    if what_changed(frozen, now, home, ours) is .Some(what) { return .Some(what) }
     if identity(frozen.target) is .None { return .Some("it couldn't be found") }
     .None
 }
@@ -150,16 +155,43 @@ priv fn identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
     (try std.sys.Fs.stat(path)).ok()?.file_id()
 }
 
-/// The receipt for a person to read.
-pub fn receipt_page(receipt: Receipt, s: Style) -> str {
-    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "receipt")}\n"
-    push_outcomes(mut out, receipt, "moved to the trash", "failed, and still where it was", s)
-    if !moved_any(receipt) {
-        out.push(if unsure(receipt) { UNSURE } else { "\n  nothing was moved.\n\n" })
-    } else {
-        out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} moved. you get the space back when you empty the trash.\n\n")
+/// The receipt of a clean, for a person to read. Names what didn't move; what did is only counted,
+/// unless it couldn't be recorded.
+pub fn receipt_page(receipt: Receipt, s: Style, home: str) -> str {
+    let out = ""
+    let moved: u64 = 0
+    for line in receipt.lines { if line.outcome is .Moved(_) { moved += 1 } }
+    for heading in ["moved to the trash", "skipped", "failed, and still where it was", "unclear, please look"] {
+        let found: Vec<(str, str)> = []
+        for line in receipt.lines {
+            let note = match line.outcome {
+                .Moved { landed } => if heading == "moved to the trash" && receipt.problem is .Some(_) { "now at $landed" } else { continue },
+                .Skipped { reason } => if heading == "skipped" { reason.clone() } else { continue },
+                .Failed { reason } => if heading == "failed, and still where it was" { reason.clone() } else { continue },
+                .Unclear { reason } => if heading == "unclear, please look" { reason.clone() } else { continue },
+            }
+            found.push((from_home(line.path, home), std.text.escape_term_hazards(note)))
+        }
+        if found.is_empty() { continue }
+        out.push("${paint(s, .Warn, "$heading:")}\n")
+        let column = name_column([f.0.clone() for f in found])
+        for (path, note) in found { out.push("  ${padded(path, column)}  ${paint(s, .Dim, note)}\n") }
+        out.push("\n")
     }
+    if receipt.problem is .Some(problem) { out.push("${paint(s, .Warn, problem)}\n\n") }
+    if moved == 0 {
+        out.push(if unsure(receipt) { "ichor can't tell where it is now. look in its old place and in the trash.\n" } else { "nothing moved.\n" })
+        return out
+    }
+    out.push("${label("moved", s)} ${paint(s, .Key, human_size(receipt.moved_bytes))} in ${counted(moved, "item")}\n\n")
+    out.push("run ichor undo to put it back. the space is free once you empty the trash.\n")
     out
+}
+
+/// `path` starting at the home folder when it is in there, and safe to print.
+priv fn from_home(path: str, home: str) -> str {
+    let name = std.text.escape_term_hazards(path)
+    if home != "" && path.starts_with("$home/") { "~${name[std.text.escape_term_hazards(home).len()..name.len()]}" } else { name }
 }
 
 const UNSURE: str = "\n  ichor can't tell where it is now. look in its old place and in the trash.\n\n"

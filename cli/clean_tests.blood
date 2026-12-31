@@ -1,4 +1,4 @@
-/// `ichor clean` without a name: one batch from the whole home folder. So far it only shows it.
+/// `ichor clean`: one batch from the whole home folder, one question.
 namespace ichor.cli
 
 /// Two old projects ready to go, one with a photo in it, a project in use and an npm cache.
@@ -25,25 +25,62 @@ priv fn everything() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     std.text.join(seen, "\n")
 }
 
-test "clean shows only what nothing speaks against, and moves nothing whatever you type" {
-    for typed in ["", "\n", "y\n", "yes\n", "move\n", "move all\n"] {
+const ASKED: str = "would go to the trash:\n  4 bytes  project dependencies  2 projects, reinstall before next use\n\nleft alone: 19 bytes in 2 items\nsee why: ichor scan --verbose\n\n4 bytes eligible - 2 items - <0.1s\n\nmove 2 items to the trash? [y/N]"
+
+const CHAT: str = "/Users/me/code/clients/chat/node_modules"
+
+test "yes moves exactly the list, and undo brings it back" {
+    for typed in ["y\n", "Y\n", "yes\n", " yes \n"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+            add_mixed_home()?
+            let (status, out) = say("clean", typed)?
+            assert status == 0 && out == "$ASKED \nmoved: 4 bytes in 2 items\n\nrun ichor undo to put it back. the space is free once you empty the trash.\n"
+            assert !std.sys.Fs.exists(APP)? && !std.sys.Fs.exists(CHAT)?
+            assert std.sys.Fs.exists("/Users/me/.Trash/app/react/package.json")? && std.sys.Fs.exists("/Users/me/.Trash/chat/react/package.json")?
+            assert std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")? && std.sys.Fs.exists("$CACHE/content-v2")?
+            assert say("undo", "undo\n")?.0 == 0 && std.sys.Fs.exists("$APP/react/package.json")? && std.sys.Fs.exists(CHAT)?
+        }
+    }
+}
+
+test "anything else moves nothing, and there is never a second question" {
+    // Without enter at the end, nobody finished saying yes.
+    for typed in ["", "\n", "n\n", "no\n", "y", "yes", "move\n", "move all\n", "yes please\n", "yy\n", "n\ny\n", "\ny\n", "ｙ\n"] {
         provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_mixed_home()?
             let before = everything()?
-            assert say("clean", typed)? == (1, """
-would go to the trash:
-  4 bytes  project dependencies  2 projects, reinstall before next use
-
-left alone: 19 bytes in 2 items
-see why: ichor scan --verbose
-
-4 bytes would move - 2 items - <0.1s
-
-nothing moved: clean can only show this for now.
-
-""")
+            assert say("clean", typed)? == (1, "$ASKED \nnothing moved.\n")
             assert everything()? == before
         }
+    }
+}
+
+test "a change made while ichor waits takes that one out, and never adds anything" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_mixed_home()?
+        provide { Meddler } {
+            let (status, out) = say("clean", "y\n")?
+            assert status == 3 && out.ends_with("""
+
+skipped:
+  ~/code/app/node_modules  code/app/node_modules/react/new.js is new
+
+moved: 2 bytes in 1 item
+
+run ichor undo to put it back. the space is free once you empty the trash.
+
+""")
+        }
+        assert std.sys.Fs.exists("$APP/react/new.js")? && !std.sys.Fs.exists(CHAT)?
+        assert std.sys.Fs.exists("/Users/me/code/late/node_modules")?
+    }
+}
+
+test "clean never needs a project name, and doesn't take one" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_mixed_home()?
+        for old in ["clean app", "clean code/app", "clean app /Users/me/code", "clean ."] { assert say(old, "y\n")?.0 == 2 }
+        assert std.sys.Fs.exists(APP)? && !say("--help", "")?.1.contains("<project>")
     }
 }
 

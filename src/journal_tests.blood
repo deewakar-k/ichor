@@ -38,14 +38,14 @@ priv fn burn() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
 /// Cleans projects `a` and `b` with `changes` allowed before the power goes. Answers whether the
 /// clean got to its end.
 priv fn clean_until(changes: u64, late: bool) -> bool needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let plans: Vec<FrozenPlan> = []
+    let batch: Vec<FrozenItem> = []
     for name in ["a", "b"] { make_named(name)? }
     std.sys.Fs.make_dir_all("/Users/me/Library/Application Support")?
     std.sys.Fs.make_dir_all("/Users/me/.Trash")?
-    for name in ["a", "b"] { if freeze_plan("/Users/me/code", name, today(), "/Users/me")? is .Some(p) { plans.push(p.clone()) } }
+    for name in ["a", "b"] { if freeze_one("/Users/me/code", name, today(), "/Users/me")? is .Some(f) { batch.push(f.clone()) } }
     std.sys.write_text("/fuse", "$changes")?
     if late { std.sys.write_text("/fuse-late", "")? }
-    provide { Fuse } { provide { PretendTrash } { let _ = carry_out(plans, today(), "/Users/me") } }
+    provide { Fuse } { provide { PretendTrash } { let _ = carry_out(batch, today(), "/Users/me") } }
     (std.sys.Fs.read_text("/fuse") ?? "0") != "0"
 }
 
@@ -162,9 +162,9 @@ test "a move that can't be recorded stops the clean and shows where the folder i
             assert told(r.lines[0]) == "moved to /Users/me/.Trash/node_modules a"
             assert told(r.lines[1]) == "skipped: ichor couldn't write its journal, so it stopped"
             assert std.sys.Fs.exists("/Users/me/code/b/node_modules")?
-            let page = receipt_page(r, plain())
-            assert page.contains("  /Users/me/code/a/node_modules   2 bytes, now at /Users/me/.Trash/node_modules a\n")
-            assert page.contains("  ichor couldn't record its last move, so it stopped. see above for where it is\n")
+            let page = receipt_page(r, plain(), "/Users/me")
+            assert page.contains("moved to the trash:\n  ~/code/a/node_modules  now at /Users/me/.Trash/node_modules a\n")
+            assert page.contains("\nichor couldn't record its last move, so it stopped. see above for where it is\n")
         } }
     }
 }

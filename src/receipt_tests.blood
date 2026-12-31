@@ -45,18 +45,18 @@ priv fn make_named(name: str) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("$app/node_modules/react/package.json", "{}")?
 }
 
-/// Plans every project in `names`, runs `meddle` in between, and carries the plans out.
+/// Freezes every project in `names`, runs `meddle` in between, and moves them.
 priv fn receipt_for(names: str, meddle: bool) -> Receipt needs { std.sys.Fs, Trash } fails { std.sys.IoError, NotDirectory } {
-    let plans: Vec<FrozenPlan> = []
+    let batch: Vec<FrozenItem> = []
     for name in names.split(" ") {
         std.sys.Fs.make_dir_all("/Users/me/code")?
         if !std.sys.Fs.exists("/Users/me/code/$name")? { make_named(name)? }
     }
     for name in names.split(" ") {
-        if freeze_plan("/Users/me/code", name, today(), "/Users/me")? is .Some(p) { plans.push(p.clone()) }
+        if freeze_one("/Users/me/code", name, today(), "/Users/me")? is .Some(f) { batch.push(f.clone()) }
     }
     if meddle { std.sys.write_text("/Users/me/code/changed/node_modules/react/new.js", "x")? }
-    carry_out(plans, today(), "/Users/me")
+    carry_out(batch, today(), "/Users/me")
 }
 
 priv fn told(line: ReceiptLine) -> str {
@@ -108,7 +108,7 @@ test "one problem doesn't stop the rest, and only confirmed moves are counted" {
     }
 }
 
-test "a plan that was never ready is skipped with its reason" {
+test "something that must be left alone is skipped with its reason" {
     provide { std.sys.MemFs, PretendTrash } {
         make_named("mine")?
         std.sys.write_text("/Users/me/code/mine/node_modules/photo.jpg", "x")?
@@ -130,27 +130,28 @@ test "the receipt groups everything and explains the space" {
             line("/Users/me/code/d/node_modules", 10, .Unclear { reason: "it isn't where the trash said" }),
         ],
     }
-    assert receipt_page(r, plain()) == """
+    assert receipt_page(r, plain(), "/Users/me") == """
+skipped:
+  ~/code/b/node_modules  b/node_modules/new.js is new
 
-  ichor   receipt
+failed, and still where it was:
+  ~/code/c/node_modules  the disk is full
 
-  moved to the trash
-  /Users/me/code/old/node_modules   5.2 MB
+unclear, please look:
+  ~/code/d/node_modules  it isn't where the trash said
 
-  skipped
-  /Users/me/code/b/node_modules   b/node_modules/new.js is new
+moved: 5.2 MB in 1 item
 
-  failed, and still where it was
-  /Users/me/code/c/node_modules   the disk is full
-
-  unclear, please look
-  /Users/me/code/d/node_modules   it isn't where the trash said
-
-  5.2 MB moved. you get the space back when you empty the trash.
-
+run ichor undo to put it back. the space is free once you empty the trash.
 
 """
     let none = Receipt { complete: false, moved_bytes: 0, journal: "", problem: .Some("ichor couldn't write its journal, so it stopped"), lines: [line("/x\u{1b}[2J", 10, .Failed { reason: "the disk is full" })] }
-    assert receipt_page(none, plain()).ends_with("  ichor couldn't write its journal, so it stopped\n\n  nothing was moved.\n\n") && !receipt_page(none, plain()).contains("\u{1b}")
-    assert !has_capital(receipt_page(r, plain()))
+    let page = receipt_page(none, plain(), "/Users/me")
+    assert page.ends_with("\n\nichor couldn't write its journal, so it stopped\n\nnothing moved.\n") && !page.contains("\u{1b}")
+    none.lines[0].outcome = .Unclear { reason: "?" }
+    assert receipt_page(none, plain(), "").ends_with("ichor can't tell where it is now. look in its old place and in the trash.\n")
+    // A folder of empty files is still a folder that moved.
+    none.lines[0].outcome = .Moved { landed: "/t" }
+    assert receipt_page(none, plain(), "").contains("moved to the trash:\n") && receipt_page(none, plain(), "").contains("\nmoved: 0 bytes in 1 item\n")
+    assert !has_capital(receipt_page(r, plain(), "/Users/me"))
 }

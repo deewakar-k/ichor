@@ -25,7 +25,7 @@ test "a project shows its dependencies and its build output, and ranks by both" 
         make_build("shop", USES_NEXT, "build-manifest.json", 400)?
         let r = report_on("/code")?
         assert items_of(r) == "big/node_modules dependencies 500, shop/.next next_output 400, shop/node_modules dependencies 300"
-        assert r.measured_bytes == 1_200 && r.projects()[0].bytes() == 700
+        assert r.measured_bytes == 1_200
         let build = r.items[1].clone()
         assert std.text.join(build.evidence, " ") == "shop/package.json shop/.next/build-manifest.json"
         // Nobody has looked for the person's own files in there yet.
@@ -105,14 +105,15 @@ test "clean still moves only the dependencies" {
         std.sys.Fs.make_dir_all("/Users/me/code/a/.next")?
         std.sys.write_text("/Users/me/code/a/package.json", USES_NEXT)?
         std.sys.write_text("/Users/me/code/a/.next/build-manifest.json", "{}")?
-        let .Some(d) = report_on("/Users/me/code")?.project("a") else { assert false; return }
-        let p = d.plan(today(), "/Users/me")
-        assert d.project.items.len() == 2 && p.ready && p.moves.len() == 1 && p.moves[0].path == "a/node_modules"
-        assert receipt_for("a", false)?.complete
+        let r = report_on("/Users/me/code")?
+        r.judge(today(), "/Users/me")
+        let batch = r.freeze()
+        assert r.items.len() == 2 && batch.len() == 1 && batch[0].item.path == "a/node_modules"
+        assert carry_out(batch, today(), "/Users/me").complete
         assert std.sys.Fs.exists("/Users/me/code/a/.next/build-manifest.json")? && !std.sys.Fs.exists("/Users/me/code/a/node_modules")?
         // With only build output left, there is nothing clean may take.
-        let .Some(rest) = report_on("/Users/me/code")?.project("a") else { assert false; return }
-        let none = rest.plan(today(), "/Users/me")
-        assert !none.ready && !none.only_yours && none.moves.is_empty() && none.blockers == ["there are no dependencies to move"]
+        let rest = report_on("/Users/me/code")?
+        rest.judge(today(), "/Users/me")
+        assert rest.items.len() == 1 && rest.freeze().is_empty()
     }
 }

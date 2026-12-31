@@ -1,9 +1,9 @@
 /// ichor speaks in lowercase. Only names, paths and units such as `MB` keep their capitals.
 namespace ichor
 
-/// Whether `text` has a capital letter once units and the sample home folder are taken out.
+/// Whether `text` has a capital letter once units, the sample home folder and the usual `[y/N]` are taken out.
 priv fn has_capital(text: str) -> bool {
-    let rest = text.replace("/Users/me", "")
+    let rest = text.replace("/Users/me", "").replace("[y/N]", "")
     for unit in SIZE_UNITS { rest = rest.replace(" $unit", "") }
     rest != std.text.ascii_lower_str(rest)
 }
@@ -29,18 +29,7 @@ test "everything ichor says is lowercase" {
     for every_path in [false, true] { pages.push(r.batch_page(plain(), today(), 0, every_path)) }
     pages.push(empty.batch_page(plain(), today(), 0, false))
 
-    let d = checked_project()
-    pages.push(plan_at_home(d).body(plain()))
-    d.complete = false
-    d.project.last_changed = .Some("2026-12-30T07:00:00Z")
-    d.issues = [Finding { path: "old/node_modules/locked", reason: "permission denied" }]
-    d.project.items[0].contents_checked = false
-    d.project.items[0].contents.others = 1
-    d.project.items[0].restore_command = ""
-    d.project.items[0].strays = [Finding { path: "old/node_modules/f$i", reason: "a loose file" } for i in 0..12u64]
-    pages.push(plan_at_home(d).body(plain()))
-    d.project.items = []
-    pages.push(plan_at_home(d).body(plain()))
+    pages.push(r.question())
     for page in pages { assert !has_capital(page) }
 }
 

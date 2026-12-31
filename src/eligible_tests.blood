@@ -5,7 +5,9 @@ namespace ichor
 priv fn judged(home: str, change: fn(mut ReportItem)) -> Option<str> {
     let r = sample()
     r.root = "/Users/me"
-    let item = checked_project().project.items[0].clone()
+    let item = sample_item("old", DEPENDENCIES, 5_200_000)
+    item.contents = Contents { files: 1_204, folders: 310, links: 12 }
+    item.contents_checked = true
     change(mut item)
     r.items = [move item]
     r.judge(today(), home)

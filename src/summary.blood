@@ -35,7 +35,7 @@ priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
         for f in report.protected { out.push("  ${padded(report.shown(f.path), column)}  ${paint(s, .Dim, f.reason)}\n") }
         out.push("\n")
     }
-    let everything = report.searched_everything()
+    let everything = searched_everything(report)
     let places = if everything { std.text.escape_term_hazards(report.root) } else { std.text.join([report.shown(name) for name in report.searched], ", ") }
     out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
     if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
@@ -59,11 +59,11 @@ priv fn seconds(took_ms: u64) -> str {
 /// `path` as a person should read it: from the home folder when no folder was named, and safe to print.
 pub fn Report.shown(report: Report, path: str) -> str {
     let name = std.text.escape_term_hazards(path)
-    if report.searched_everything() { name } else { "~/$name" }
+    if searched_everything(report) { name } else { "~/$name" }
 }
 
 /// Whether the whole of `root` was searched, not just the usual folders in it.
-priv fn Report.searched_everything(report: Report) -> bool { report.searched.len() == 1 && report.searched[0] == "." }
+priv fn searched_everything(report: Report) -> bool { report.searched.len() == 1 && report.searched[0] == "." }
 
 /// One line of the list: everything of one kind.
 priv struct Group {

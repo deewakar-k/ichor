@@ -1,4 +1,4 @@
-/// On a real disk, because only a real disk gives files serial numbers and honest dates.
+/// Mostly on a real disk, because only a real disk gives files serial numbers and honest dates.
 namespace ichor
 
 /// A tidy project that is ready to clean, at `code/app`.
@@ -56,16 +56,28 @@ priv fn change(what: str, app: str) needs { std.sys.Fs } fails { std.sys.IoError
     }
 }
 
-/// Freezes a plan, changes the project, and returns what the plan noticed.
-priv fn after(what: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+/// Long after these files were made, so the project doesn't count as in use.
+priv fn long_after() -> std.time.Timestamp needs { std.sys.Clock } { std.time.Timestamp { ns: std.sys.Clock.wall().ns + 400 * 24 * HOUR_NS } }
+
+/// The first item of `project` in `dir`, frozen even when it must be left alone. `None` when there is no
+/// such project, or it couldn't be frozen.
+priv fn freeze_one(dir: str, project: str, now: std.time.Timestamp, home: str) -> Option<FrozenItem> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let report = report_on(dir)?
+    report.judge(now, home)
+    for item in report.items { if item.owner == project && item.kind == DEPENDENCIES { return freeze_item(report, item) } }
+    .None
+}
+
+/// Freezes a project, changes it, and returns what was noticed.
+priv fn after(what: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
     defer std.r#test.TempDir.close_quiet(move work)
     let home = "${work.path()}/me"
     make_ready("$home/code")?
-    let .Some(frozen) = freeze_plan("$home/code", "app", today(), home)? else { return "no plan" }
-    if !frozen.plan.ready { return "not ready: ${std.text.join(frozen.plan.blockers, "; ")}" }
+    let .Some(frozen) = freeze_one("$home/code", "app", long_after(), home)? else { return "not frozen" }
+    if frozen.item.left_alone is .Some(reason) { return "not ready: $reason" }
     change(what, "$home/code/app")?
-    let answer = frozen.what_changed(today(), home) ?? "nothing"
+    let answer = what_changed(frozen, long_after(), home, []) ?? "nothing"
     // A locked folder would stop the workspace from being removed.
     let _ = try std.sys.Fs.remove("$home/code/app/node_modules/react/locked")
     answer
@@ -101,8 +113,8 @@ test "a file or folder swapped for another is noticed" {
 
 test "a project that is no longer ready says why" {
     provide { std.sys.Host } {
-        assert after("lockfile")? == "it's no longer ready: 1 thing inside may be yours"
-        assert after("manifest")? == "the project isn't there any more"
+        assert after("lockfile")? == "1 thing inside may be yours"
+        assert after("manifest")? == "ichor can't tell what it is any more"
     }
 }
 
@@ -114,9 +126,139 @@ test "a folder that can't be read is never called unchanged" {
         let home = "${work.path()}/me"
         make_ready("$home/code")?
         change("locked folder", "$home/code/app")?
-        let .Some(frozen) = freeze_plan("$home/code", "app", today(), home)? else { assert false; return }
-        let answer = frozen.what_changed(today(), home) ?? "nothing"
+        let frozen = freeze_one("$home/code", "app", long_after(), home)?
         std.sys.Fs.remove("$home/code/app/node_modules/react/locked")?
-        assert !frozen.plan.ready && answer == "app/node_modules couldn't be fully read"
+        assert frozen is .None
+    }
+}
+
+test "working on the project after the list was made takes it out" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let home = std.sys.Fs.resolve(work.path())?
+        make_ready("$home/code")?
+        make_old("$home/code")?
+        let now = std.sys.Clock.wall()
+        let .Some(frozen) = freeze_one("$home/code", "app", now, home)? else { assert false; return }
+        assert frozen.item.left_alone is .None && what_changed(frozen, now, home, []) is .None
+        std.sys.write_text("$home/code/app/app.js", "new code")?
+        assert what_changed(frozen, now, home, []) == .Some("in use")
+    }
+}
+
+/// Gives everything in `top` a date from long ago, folders last.
+priv fn make_old(top: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in std.sys.Fs.list(top)? {
+        if entry.kind == .Dir { make_old("$top/${entry.name}")? }
+        if entry.kind == .File { std.sys.Fs.set_times("$top/${entry.name}", .Omit, .At { value: std.time.Timestamp { ns: 1_000_000_000_000_000_000 } })? }
+    }
+    std.sys.Fs.set_times(top, .Omit, .At { value: std.time.Timestamp { ns: 1_000_000_000_000_000_000 } })?
+}
+
+/// A trash in a temporary folder, on a real disk.
+priv layer FolderTrash: Trash needs { std.sys.Fs } {
+    fn put(path: str) -> str fails { TrashRefused } {
+        let home = path.split("/code/")[0].clone()
+        let landed = "$home/.Trash/${path.replace("/", "_")}"
+        try {
+            std.sys.Fs.make_dir_all("$home/.Trash")?
+            std.sys.Fs.rename(path, landed)?
+            landed
+        } catch { std.sys.IoError { .. } => fail TrashRefused { reason: "broken" } }
+    }
+    fn take_back(landed: str, path: str) fails { TrashRefused } {
+        std.sys.Fs.rename(landed, path) catch { std.sys.IoError { .. } => fail TrashRefused { reason: "broken" } }
+    }
+}
+
+test "ichor's own moves don't make the next project look used, and somebody else's changes still do" {
+    for meddle in [false, true] {
+        provide { std.sys.Host, FolderTrash } {
+            let work = std.r#test.TempDir.with_prefix("ichor-nested")?
+            defer std.r#test.TempDir.close_quiet(move work)
+            let home = std.sys.Fs.resolve(work.path())?
+            // One project inside another: taking the inner one out changes a folder of the outer one.
+            make_ready("$home/code")?
+            make_ready("$home/code/app/packages")?
+            std.sys.write_text("$home/code/app/node_modules/react/big.js", "makes the outer one larger, so it goes first")?
+            std.sys.write_text("$home/code/app/packages/app/node_modules/react/bigger.js", "makes the inner one larger still, so that it is the one that goes first")?
+            make_old("$home/code")?
+            let now = std.sys.Clock.wall()
+            let report = report_on_home(home)?
+            report.judge(now, home)
+            let batch = report.freeze()
+            assert batch.len() == 2 && batch[0].item.owner == "code/app/packages/app"
+            if meddle { std.sys.write_text("$home/code/app/packages/notes.txt", "x")? }
+            let r = carry_out(batch, now, home)
+            assert told(r.lines[0]).starts_with("moved to ")
+            if meddle { assert told(r.lines[1]) == "skipped: in use" } else { assert r.complete }
+        }
+    }
+}
+
+test "what no longer agrees with the scan isn't frozen" {
+    for what in ["same count, more bytes", "same bytes, more folders", "same bytes, more links"] {
+        provide { std.sys.MemFs } {
+            make_named("a")?
+            make_named("b")?
+            let report = report_on("/Users/me/code")?
+            report.judge(today(), "/Users/me")
+            let react = "${modules_of("a")}/react"
+            match what {
+                "same count, more bytes" => std.sys.write_text("$react/package.json", "{ }")?,
+                "same bytes, more folders" => std.sys.Fs.make_dir_all("$react/new")?,
+                _ => std.sys.Fs.symlink("package.json", "$react/new")?,
+            }
+            let batch = report.freeze()
+            assert batch.len() == 1 && batch[0].item.owner == "b"
+            for i in report.items { assert (i.left_alone == .Some("changed while ichor was looking")) == (i.owner == "a") }
+            assert report.question() == "move 1 item to the trash? [y/N] "
+        }
+    }
+}
+
+test "a code folder replaced by a link is noticed, even when everything inside is the same" {
+    provide { std.sys.MemFs } {
+        make_named("a")?
+        let .Some(frozen) = freeze_one("/Users/me/code", "a", today(), "/Users/me")? else { assert false; return }
+        std.sys.Fs.rename("/Users/me/code", "/moved")?
+        std.sys.Fs.symlink("/moved", "/Users/me/code")?
+        assert what_changed(frozen, today(), "/Users/me", []) == .Some("the folder it was in is somewhere else now")
+    }
+}
+
+test "a second look accepts no proof from the home folder either" {
+    provide { std.sys.MemFs } {
+        make_named("a")?
+        let report = report_on_home("/Users/me")?
+        report.judge(today(), "/Users/me")
+        let batch = report.freeze()
+        std.sys.Fs.rename("/Users/me/code/a/package-lock.json", "/Users/me/package-lock.json")?
+        std.sys.write_text("/Users/me/package.json", "{\"workspaces\":[\"code/*\"]}")?
+        assert what_changed(batch[0], today(), "/Users/me", []) == .Some("ichor can't tell what it is any more")
+    }
+}
+
+test "something marked after it was frozen is never moved" {
+    provide { std.sys.MemFs, PretendTrash } {
+        for name in ["a", "b"] { make_named(name)? }
+        let report = report_on("/Users/me/code")?
+        report.judge(today(), "/Users/me")
+        let batch = report.freeze()
+        batch[0].item.left_alone = .Some("because")
+        let r = carry_out(batch, today(), "/Users/me")
+        assert told(r.lines[0]) == "skipped: because" && told(r.lines[1]).starts_with("moved")
+    }
+}
+
+test "only the exact date ichor's own move gave a folder is ignored" {
+    provide { std.sys.MemFs } {
+        make_named("a")?
+        touch("/Users/me/code/a", 9)?
+        for (day, want) in [(9i64, 0i64), (8, 9)] {
+            let ours: Vec<Touched> = [Touched { folder: "/Users/me/code/a", changed: std.time.Timestamp { ns: day * 24 * HOUR_NS } }]
+            assert opened("/Users/me/code/a", ours)?.changed.ns == want * 24 * HOUR_NS
+        }
     }
 }

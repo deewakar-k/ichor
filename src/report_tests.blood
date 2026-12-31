@@ -99,8 +99,8 @@ priv fn touch(path: str, day: i64) needs { std.sys.Fs } fails { std.sys.IoError 
 
 priv fn change_date(path: str) -> str needs { std.sys.Fs } {
     try {
-        let .Some(d) = report_on("/code")?.project(path) else { return "no such project" }
-        d.project.last_changed ?? "unknown"
+        for item in report_on("/code")?.items { if item.owner == path { return item.last_changed.clone() ?? "unknown" } }
+        "no such project"
     } catch { std.sys.IoError { .. } | NotDirectory { .. } => "failed" }
 }
 

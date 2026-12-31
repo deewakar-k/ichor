@@ -33,9 +33,12 @@ pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took
         out.push("nothing to clean in ${if report.complete { "the folders checked" } else { "what could be read" }}$dot${paint(s, .Dim, seconds(took_ms))}\n")
         return out
     }
-    out.push("${paint(s, .Key, human_size(batch.measured_bytes))} would move$dot${counted(batch.items.len(), "item")}$dot${paint(s, .Dim, seconds(took_ms))}\n")
+    out.push("${paint(s, .Key, human_size(batch.measured_bytes))} eligible$dot${counted(batch.items.len(), "item")}$dot${paint(s, .Dim, seconds(took_ms))}\n")
     out
 }
+
+/// The one question before anything moves.
+pub fn Report.question(report: Report) -> str { "move ${counted(report.only(false).items.len(), "item")} to the trash? [y/N] " }
 
 /// What cleaning this kind of storage costs.
 priv fn consequence(kind: str) -> str { if kind == DEPENDENCIES { "reinstall before next use" } else { "" } }

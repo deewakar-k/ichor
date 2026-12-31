@@ -17,6 +17,14 @@ priv layer PretendTrash: ichor.Trash needs { std.sys.Fs } {
 
 const APP: str = "/Users/me/code/app/node_modules"
 
+/// Long after the sample projects were made, so they don't count as in use.
+priv layer Later: std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: 400 * 86_400_000_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 fails { std.sys.IoError } { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
 /// Two ready projects in `/Users/me/code`, and a person at a terminal.
 priv fn set_up() needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
     std.sys.Env.Test.set("HOME", "/Users/me")
@@ -51,15 +59,14 @@ test "looking: a scan, for people and for programs" {
     }
 }
 
-test "clean moves only after the exact word, and undo brings it back" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+test "undo moves only after the exact word, and only once" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
-        let (status, out) = say("clean app /Users/me/code", "move\n")?
-        assert status == 0 && out.contains("  would go to the trash\n") && !out.contains("only a plan")
-        assert out.contains("  type move to confirm, or press enter to stop: ") && out.contains("  moved to the trash\n")
-        assert !std.sys.Fs.exists(APP)? && std.sys.Fs.exists("/Users/me/.Trash/app/react/package.json")?
-        let (kept, no) = say("undo", "\n")?
-        assert kept == 1 && no.contains(APP) && no.contains("  nothing was put back.\n") && !std.sys.Fs.exists(APP)?
+        assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists(APP)?
+        for typed in ["\n", "", "undo", "y\n", "UNDO\n"] {
+            let (kept, no) = say("undo", typed)?
+            assert kept == 1 && no.contains(APP) && no.contains("  nothing was put back.\n") && !std.sys.Fs.exists(APP)?
+        }
         let (back, yes) = say("undo", "undo\n")?
         assert back == 0 && yes.contains("  type undo to confirm, or press enter to stop: ") && yes.contains("  put back\n")
         assert std.sys.Fs.exists("$APP/react/package.json")?
@@ -68,45 +75,27 @@ test "clean moves only after the exact word, and undo brings it back" {
     }
 }
 
-test "anything but the exact word moves nothing" {
-    for typed in ["\n", "", "move", "y\n", "yes\n", "MOVE\n", "mov\n", "move all\n", "move it\n", "no\nmove\n"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
-            set_up()?
-            let (status, out) = say("clean app /Users/me/code", typed)?
-            assert status == 1 && out.contains("  nothing was moved.\n")
-            assert std.sys.Fs.exists(APP)? && !std.sys.Fs.exists("/Users/me/Library")?
-        }
-    }
-}
-
 test "without a person at a terminal, clean and undo refuse before asking" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         std.sys.Stdio.Capture.set_tty(false)
-        let (status, out) = say("clean app /Users/me/code", "move\n")?
+        let (status, out) = say("clean", "y\n")?
         assert status == 1 && out == "clean needs a person at a terminal. to only look, use: ichor scan\n"
         let (undo_status, undo_out) = say("undo", "undo\n")?
         assert undo_status == 1 && undo_out == "undo needs a person at a terminal\n"
         assert std.sys.Fs.exists(APP)?
-        assert say("clean app /Users/me/code --json", "move\n")?.0 == 2
+        assert say("clean --json", "y\n")?.0 == 2
     }
 }
 
-test "things that may be yours need a longer yes, and other problems can't be accepted" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
-        set_up()?
-        std.sys.write_text("$APP/photo.jpg", "x")?
-        let (short, asked) = say("clean app /Users/me/code", "move\n")?
-        assert short == 1 && asked.contains("  node_modules/photo.jpg   a loose file\n")
-        assert asked.contains("  type move all to include them, or press enter to stop: ") && std.sys.Fs.exists(APP)?
-        assert say("clean app /Users/me/code", "move all\n")?.0 == 0
-        assert std.sys.Fs.exists("/Users/me/.Trash/app/photo.jpg")?
-
-        std.sys.Env.Test.set("HOME", "/Users/other")
-        std.sys.Fs.make_dir_all("/Users/other")?
-        let (risky, why) = say("clean clients/chat /Users/me/code", "move all\n")?
-        assert risky == 1 && why.contains("  not ready     it's outside your home folder\n") && !why.contains("type move")
-        assert std.sys.Fs.exists("/Users/me/code/clients/chat/node_modules")?
+test "nothing you can type moves what may be yours" {
+    for typed in ["y\n", "yes\n", "move\n", "move all\n", "all\n"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            std.sys.write_text("$APP/photo.jpg", "x")?
+            let (_, out) = say("clean", typed)?
+            assert out.contains("move 1 item to the trash?") && std.sys.Fs.exists("$APP/photo.jpg")?
+        }
     }
 }
 
@@ -118,22 +107,13 @@ test "help, version and mistakes" {
         for gone in ["ichor show", "ichor plan", "ichor [folder]"] { assert !help.contains(gone) }
         assert help == std.text.ascii_lower_str(help)
         assert say("--version", "")?.1 == "ichor 0.1.0\n"
-        for bad in ["clean app /Users/me/code extra", "undo now", "scan /Users/me/code --jsno", "clean app --force", "a b", "undo --json"] {
+        for bad in ["clean app", "undo now", "scan /Users/me/code --jsno", "clean --force", "a b", "undo --json"] {
             let (status, out) = say(bad, "move\n")?
             assert status == 2 && out.contains("try: ichor --help")
         }
-        let (missing, hint) = say("clean chat /Users/me/code", "")?
-        assert missing == 1 && hint == "no project called chat here. did you mean:\n  clients/chat\n"
         let (gone, why) = say("scan /nowhere", "")?
         assert gone == 1 && why == "cannot scan /nowhere: no such file or directory\n"
     }
-}
-
-test "without a folder, clean uses the one you're in" {
-    // The disk in memory has no current folder, so this stops at what the words mean.
-    assert parse([]) is .Scan { folder } && folder is .None
-    assert parse(["clean", "app"]) is .Clean { project, folder } && project == "app" && folder == "."
-    assert parse(["clean", "app", "/code"]) is .Clean { folder, .. } && folder == "/code"
 }
 
 /// Refuses to list one folder.
@@ -170,18 +150,18 @@ priv layer MuddledTrash: ichor.Trash needs { std.sys.Fs } {
 }
 
 test "when ichor can't tell where a folder went, it doesn't say nothing moved" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         provide { MuddledTrash } {
-            let (status, out) = say("clean app /Users/me/code", "move\n")?
-            assert !std.sys.Fs.exists(APP)? && out.contains("  unclear, please look\n")
-            assert !out.contains("nothing was moved")
+            let (status, out) = say("clean", "y\n")?
+            assert !std.sys.Fs.exists(APP)? && out.contains("unclear, please look:\n")
+            assert !out.contains("nothing moved")
             assert status == 3
         }
     }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
-        provide { PretendTrash } { assert say("clean app /Users/me/code", "move\n")?.0 == 0 }
+        provide { PretendTrash } { assert say("clean", "y\n")?.0 == 0 }
         provide { MuddledTrash } {
             let (status, out) = say("undo", "undo\n")?
             assert out.contains("  unclear, please look\n") && !out.contains("nothing was put back")
@@ -200,11 +180,11 @@ priv layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a move that couldn't be recorded isn't reported as done" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         provide { FullDisk } { provide { PretendTrash } {
-            let (status, out) = say("clean app /Users/me/code", "move\n")?
-            assert out.contains("now at /Users/me/.Trash/app\n") && out.contains("couldn't record its last move")
+            let (status, out) = say("clean", "y\n")?
+            assert out.contains("  now at /Users/me/.Trash/app\n") && out.contains("couldn't record its last move")
             assert status == 3
         } }
     }
@@ -223,10 +203,10 @@ priv layer ScreenOnly: std.sys.Stdio needs { std.sys.Stdio } {
 }
 
 test "a keyboard without a screen, or a screen without a keyboard, isn't a person" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
-        provide { KeyboardOnly } { assert say("clean app /Users/me/code", "move\n")?.0 == 1 }
-        provide { ScreenOnly } { assert say("clean app /Users/me/code", "move\n")?.0 == 1 }
+        provide { KeyboardOnly } { assert say("clean", "y\n")?.0 == 1 }
+        provide { ScreenOnly } { assert say("clean", "y\n")?.0 == 1 }
         assert std.sys.Fs.exists(APP)?
     }
 }
@@ -238,30 +218,27 @@ priv layer RefusingTrash: ichor.Trash {
 }
 
 test "when the trash refuses, nothing moved and the exit status is 1" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, RefusingTrash } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, RefusingTrash } {
         set_up()?
-        let (status, out) = say("clean app /Users/me/code", "move\n")?
-        assert status == 1 && out.contains("  nothing was moved.\n") && std.sys.Fs.exists(APP)?
+        let (status, out) = say("clean", "y\n")?
+        assert status == 1 && out.ends_with("\nnothing moved.\n") && std.sys.Fs.exists(APP)?
     }
 }
 
 test "a project that couldn't be read in full can't be cleaned" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         std.sys.Fs.make_dir_all("$APP/react/locked")?
         provide { Locked } { provide { PretendTrash } {
-            for typed in ["move\n", "move all\n"] {
-                let (status, out) = say("clean app /Users/me/code", typed)?
-                assert status == 1 && out.contains("  not ready ") && !out.contains("type move") && std.sys.Fs.exists(APP)?
-            }
-            let (missing, hint) = say("clean nothing /Users/me/code", "")?
-            assert missing == 1 && hint.contains("some folders couldn't be read, so it may be in one of those.\n")
+            let (_, out) = say("clean", "y\n")?
+            assert out.contains("move 1 item to the trash?") && out.contains("\n  ~/code/app/node_modules/react/locked: permission denied\n")
+            assert std.sys.Fs.exists(APP)?
         } }
     }
 }
 
 test "a file isn't a folder to scan" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         let (status, out) = say("scan /Users/me/code/app/package.json", "")?
         assert status == 1 && out == "cannot scan /Users/me/code/app/package.json: expected a folder, found a file\n"
@@ -269,15 +246,16 @@ test "a file isn't a folder to scan" {
 }
 
 test "names can't send commands to the terminal" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         std.sys.Fs.rename("/Users/me/code/clients", "/Users/me/code/cl\u{1b}[2J")?
         std.sys.Fs.make_dir_all("/Users/me/code/\u{1b}[2J/locked")?
         provide { Locked } { provide { PretendTrash } {
-            for command in ["scan /Users/me/code", "scan --verbose", "clean chat /Users/me/code", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J /Users/me/code"] {
+            for command in ["scan /Users/me/code", "scan --verbose", "clean", "clean --verbose", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J"] {
                 assert !say(command, "")?.1.contains("\u{1b}")
             }
-            assert say("clean chat /Users/me/code", "")?.1.contains("did you mean:")
+            let (_, cleaned) = say("clean", "y\n")?
+            assert cleaned.contains("moved: ") && !cleaned.contains("\u{1b}")
         } }
     }
 }
@@ -296,7 +274,7 @@ priv layer NoChanges: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "looking works on a disk that can't be written to" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         provide { NoChanges } { provide { PretendTrash } {
             for command in ["scan", "scan /Users/me/code", "scan --verbose"] {
@@ -307,7 +285,7 @@ test "looking works on a disk that can't be written to" {
 }
 
 test "programs get only JSON on stdout, or nothing at all" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
@@ -323,7 +301,7 @@ test "programs get only JSON on stdout, or nothing at all" {
 }
 
 test "color appears only on a terminal, and never in JSON" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         for command in ["scan", "scan /Users/me/code", "scan --verbose"] {
             std.sys.Env.Test.set("NO_COLOR", "")
@@ -338,28 +316,18 @@ test "color appears only on a terminal, and never in JSON" {
     }
 }
 
-/// Adds a file to the project while ichor waits for an answer.
+/// Adds a file to one project, and a whole new project, while ichor waits for an answer.
 priv layer Meddler: std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs } {
     fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
         let _ = try std.sys.write_text("$APP/react/new.js", "x")
+        let _ = try add_app("/Users/me/code/late")
         std.sys.Stdio.read_in(mut into)?
     }
     ..
 }
 
-test "a change made while ichor waits for the answer stops the clean" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
-        set_up()?
-        provide { Meddler } {
-            let (status, out) = say("clean app /Users/me/code", "move\n")?
-            assert status == 1 && out.contains("app/node_modules/react/new.js is new") && out.contains("  nothing was moved.\n")
-        }
-        assert std.sys.Fs.exists("$APP/react/new.js")?
-    }
-}
-
 test "commands that needed a project, and a bare folder, are gone" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         for old in ["show app /Users/me/code", "plan app /Users/me/code", "plan app /Users/me/code --json", "/Users/me/code", "/Users/me/code --json", "code", "."] {
             assert say(old, "")? == (2, "that isn't something ichor understands. try: ichor --help\n")

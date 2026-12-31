@@ -41,7 +41,7 @@ test "a clean and an undo both wait their turn, and nothing moves meanwhile" {
     provide { std.sys.MemFs, PretendTrash } {
         assert receipt_for("a", false)?.complete
         make_named("b")?
-        let .Some(p) = freeze_plan("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
+        let .Some(p) = freeze_one("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
         let held = take_lock("/Users/me")?
         let r = carry_out([p.clone()], today(), "/Users/me")
         let undo_said = undone()
@@ -78,8 +78,8 @@ test "a clean always counts as the newest, even if the clock jumps back" {
     provide { std.sys.MemFs, PretendTrash } {
         assert receipt_for("a", false)?.complete
         make_named("b")?
-        let .Some(p) = freeze_plan("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
-        assert carry_out([p.clone()], std.time.Timestamp { ns: 5 }, "/Users/me").complete
+        let .Some(p) = freeze_one("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
+        assert carry_out([p.clone()], std.time.Timestamp { ns: 100 * 24 * HOUR_NS }, "/Users/me").complete
         assert read_journals("/Users/me").journals.len() == 2
         assert undone() == "moved to ${modules_of("b")}"
     }

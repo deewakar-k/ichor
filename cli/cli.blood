@@ -8,7 +8,7 @@ const HELP: str = """
   ichor   find what's eating your mac's storage
 
   ichor scan              show what takes up space. plain ichor does the same
-  ichor clean             show what can go to the trash. it doesn't move anything yet
+  ichor clean             move what can be made again to the trash, after one question
   ichor undo              put back the last clean
 
   scan looks at package caches and the usual code folders in your home folder,
@@ -19,8 +19,6 @@ const HELP: str = """
     ichor scan <folder>   look only in that folder
     ichor scan --verbose  list every path. also works with clean
     ichor scan --json     for programs and agents
-    ichor clean <project> [folder]
-                          move one project's dependencies, once you say yes
     clean and undo need a person at a terminal.
     exit codes: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure
 
@@ -31,9 +29,7 @@ const HELP: str = """
 enum Request {
     /// Without a folder, the usual code folders.
     Scan { folder: Option<str> },
-    /// Everything that can be cleaned in the home folder.
-    CleanAll,
-    Clean { project: str, folder: str },
+    Clean,
     Undo,
     Help,
     Version,
@@ -46,18 +42,17 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
     let verbose = args.contains("--verbose")
     let request = parse([a.clone() for a in args if a != "--json" && a != "--verbose"])
     let folder = match request {
-        .Scan { folder: .Some(folder) } | .Clean { folder, .. } => folder.clone(),
+        .Scan { folder: .Some(folder) } => folder.clone(),
         _ => "your home folder",
     }
-    if request is .Wrong || (json && !(request is .Scan { .. })) || (verbose && !(request is .Scan { .. } || request is .CleanAll)) {
+    if request is .Wrong || (json && !(request is .Scan { .. })) || (verbose && !(request is .Scan { .. } || request is .Clean)) {
         std.sys.Stdio.eprintln("that isn't something ichor understands. try: ichor --help")
         return 2
     }
     try {
         match request {
             .Scan { folder } => scan(folder, json, verbose)?,
-            .CleanAll => clean_all(verbose)?,
-            .Clean { project, folder } => clean(project, folder)?,
+            .Clean => clean(verbose)?,
             .Undo => undo()?,
             .Help => {
                 std.sys.Stdio.write_out(HELP)?
@@ -89,10 +84,7 @@ priv fn parse(words: Vec<str>) -> Request {
         return if words.len() == 1 { .Scan { folder: .None } } else if words.len() == 2 { .Scan { folder: .Some(words[1].clone()) } } else { .Wrong }
     }
     if words[0] == "undo" { return if words.len() == 1 { .Undo } else { .Wrong } }
-    if words[0] == "clean" && words.len() == 1 { return .CleanAll }
-    if words[0] == "clean" && (words.len() == 2 || words.len() == 3) {
-        return .Clean { project: words[1].clone(), folder: if words.len() == 3 { words[2].clone() } else { "." } }
-    }
+    if words[0] == "clean" && words.len() == 1 { return .Clean }
     .Wrong
 }
 
@@ -125,10 +117,10 @@ priv fn tell_missed(report: ichor.Report) -> bool needs { std.sys.Stdio } {
     true
 }
 
-/// Shows the one batch clean would take from the whole home folder. It can't move anything yet.
-priv fn clean_all(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+/// Takes one batch from the whole home folder, after one question.
+priv fn clean(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
     if !person_present() {
-        std.sys.Stdio.eprintln(NEEDS_PERSON)
+        std.sys.Stdio.eprintln("clean needs a person at a terminal. to only look, use: ichor scan")
         return 1
     }
     let started = std.sys.Clock.now()
@@ -139,51 +131,25 @@ priv fn clean_all(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.s
     }
     let report = ichor.report_on_home(home)?
     report.judge(std.sys.Clock.wall(), home)
+    // Frozen before it is shown, so what the person reads is what they say yes to.
+    let batch = report.freeze()
     let took = (std.sys.Clock.now() - started) / 1_000_000
     std.sys.Stdio.write_out(report.batch_page(style(), std.sys.Clock.wall(), took, verbose))?
     let missed = tell_missed(report)
-    if !report.can_clean() { return if missed { 3 } else { 0 } }
-    std.sys.Stdio.write_out("\nnothing moved: clean can only show this for now.\n")?
-    1
-}
-
-const NEEDS_PERSON: str = "clean needs a person at a terminal. to only look, use: ichor scan"
-
-/// The project called `name` in `report`. When there isn't one, says so and what may have been meant.
-priv fn find(report: ichor.Report, name: str) -> Option<ichor.ProjectDetail> needs { std.sys.Stdio } {
-    if report.project(name) is .Some(found) { return .Some(found.clone()) }
-    let similar = report.similar(name)
-    std.sys.Stdio.eprintln("no project called ${clean_name(name)} here${if similar.is_empty() { "" } else { ". did you mean:" }}")
-    for path in similar { std.sys.Stdio.eprintln("  ${clean_name(path)}") }
-    if !report.complete { std.sys.Stdio.eprintln("some folders couldn't be read, so it may be in one of those.") }
-    .None
+    if batch.is_empty() { return if missed { 3 } else { 0 } }
+    std.sys.Stdio.write_out("\n${report.question()}")?
+    let answer = std.text.ascii_lower_str(std.text.trim(typed_line()? ?? ""))
+    if answer != "y" && answer != "yes" {
+        std.sys.Stdio.write_out("\nnothing moved.\n")?
+        return 1
+    }
+    let receipt = ichor.carry_out(batch, std.sys.Clock.wall(), home)
+    std.sys.Stdio.write_out("\n${ichor.receipt_page(receipt, style(), home)}")?
+    status_of(receipt)
 }
 
 /// Whether someone can read the question and type the answer.
 priv fn person_present() -> bool needs { std.sys.Stdio } { std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) }
-
-priv fn clean(project: str, folder: str) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
-    if !person_present() {
-        std.sys.Stdio.eprintln(NEEDS_PERSON)
-        return 1
-    }
-    let home = ichor.home_folder()
-    let .Some(found) = ichor.freeze_plan(folder, project, std.sys.Clock.wall(), home)? else {
-        let _ = find(ichor.report_on(folder)?, project)
-        return 1
-    }
-    let frozen = found.clone()
-    std.sys.Stdio.write_out(frozen.plan.body(style()))?
-    let word = if frozen.plan.ready { "move" } else if frozen.plan.only_yours { "move all" } else { "" }
-    if word == "" || !agreed(word, if word == "move" { "to confirm" } else { "to include them" })? {
-        std.sys.Stdio.write_out("\n  nothing was moved.\n\n")?
-        return 1
-    }
-    frozen.accept_yours()
-    let receipt = ichor.carry_out([move frozen], std.sys.Clock.wall(), home)
-    std.sys.Stdio.write_out(ichor.receipt_page(receipt, style()))?
-    status_of(receipt)
-}
 
 priv fn undo() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError } {
     if !person_present() {
@@ -220,12 +186,17 @@ priv fn status_of(receipt: ichor.Receipt) -> u8 {
 /// Asks the person to type `word`, exactly. Anything else, even just enter, means no.
 priv fn agreed(word: str, why: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
     std.sys.Stdio.write_out("\n  type $word $why, or press enter to stop: ")?
+    typed_line()? == .Some(word.clone())
+}
+
+/// What the person typed before pressing enter, or `None` when the input ended without it, because then
+/// nobody finished answering.
+priv fn typed_line() -> Option<str> needs { std.sys.Stdio } fails { std.sys.IoError } {
     let typed = std.bytes.Bytes.new()
     loop {
         let more = std.sys.Stdio.read_in(mut typed)?
         let text = typed.to_str() ?? ""
-        if text.contains("\n") { return text.split("\n")[0] == word }
-        // The input ended without enter, so nobody finished saying yes.
-        if more == 0 { return false }
+        if text.contains("\n") { return .Some(text.split("\n")[0].clone()) }
+        if more == 0 { return .None }
     }
 }
