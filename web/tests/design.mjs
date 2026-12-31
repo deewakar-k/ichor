@@ -44,6 +44,34 @@ try {
       }));
     assert.deepEqual(chips, ["ichor", "ichor undo"].map(text =>
       ({ text, filled: true, bordered: true, oneLine: true })));
+    // The drop is also the icon of the tab and of an iPhone home screen.
+    for (const rel of ["icon", "apple-touch-icon"]) {
+      const links = page.locator(`link[rel="${rel}"]`);
+      assert.equal(await links.count(), 1, rel);
+      const icon = await page.request.get(new URL(await links.getAttribute("href"), url).href);
+      assert.equal(icon.headers()["content-type"], "image/png");
+    }
+    // The drop lights the name: red beside it, the normal color at the far end.
+    const name = await page.locator(".site-title h1").evaluate(el => {
+      const style = getComputedStyle(el);
+      return { clip: style.backgroundClip, lit: style.backgroundImage.includes("linear-gradient") };
+    });
+    assert.deepEqual(name, { clip: "text", lit: true });
+    // The drop flickers and the name with it. With reduced motion, both stay lit.
+    const flicker = await page.evaluate(() => {
+      const [animation] = document.querySelector(".site-title").getAnimations();
+      const look = (time) => {
+        if (animation) { animation.pause(); animation.currentTime = time; }
+        return [getComputedStyle(document.querySelector(".light")).opacity,
+          getComputedStyle(document.querySelector(".site-title h1")).backgroundImage];
+      };
+      const lit = look(0);
+      const dim = look(0.63 * 3600);
+      animation?.play();
+      return { drop: Number(dim[0]) < Number(lit[0]), name: dim[1] !== lit[1], lit: lit[0] };
+    });
+    const moves = width === 1200;
+    assert.deepEqual(flicker, { drop: moves, name: moves, lit: "1" });
     // Commands stay on one line and fade before the copy button. Scrolling reaches the end.
     const boxes = await page.locator(".command-box").evaluateAll(nodes => nodes.map(box => {
       const code = box.querySelector("code");

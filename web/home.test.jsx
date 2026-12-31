@@ -12,6 +12,8 @@ import {
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import Home from "./app/page";
+import Light, { knobs } from "./app/light";
+import light from "./app/light.json";
 
 test("one open drive with a matte platter that starts ready to scan", () => {
   const html = renderToStaticMarkup(<Home />);
@@ -330,4 +332,23 @@ import { metadata } from "./app/layout";
 test("the page names its public address", () => {
   expect(metadata.metadataBase?.href).toBe("https://ichor.deewkr.world/");
   expect(metadata.alternates?.canonical).toBe("/");
+});
+
+test("a small light sits in front of the title, and screen readers skip it", () => {
+  const title = renderToStaticMarkup(<Home />).split("</header>")[0].split("<nav")[0];
+  expect(title).toMatch(/<svg [^>]*class="light".*<\/svg><h1>ichor<\/h1>/);
+  expect(title).toMatch(/<svg [^>]*aria-hidden="true"/);
+});
+
+test("the light is drawn from its saved settings alone", () => {
+  const draw = (change) => renderToStaticMarkup(<Light config={{ ...light, ...change }} />);
+  expect(draw()).toContain("<svg");
+  expect(draw()).toBe(draw());
+  expect(draw({ seed: 8 })).not.toBe(draw({ seed: 9 }));
+  for (const { key, min, max } of knobs) {
+    expect(draw({ [key]: min })).not.toBe(draw({ [key]: max }));
+    for (const shape of ["drop", "lamp", "bead"]) {
+      for (const value of [min, max]) expect(draw({ shape, [key]: value })).not.toMatch(/NaN|undefined/);
+    }
+  }
 });

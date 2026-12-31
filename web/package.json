@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "test:design": "node tests/design.mjs",
+    "icons": "bun scripts/icons.jsx",
     "dev": "bun --bun next dev",
     "build": "bun --bun next build",
     "start": "bun --bun next start"
