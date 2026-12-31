@@ -2,58 +2,76 @@
 /// the tool didn't put there. Read-only.
 namespace ichor
 
-/// npm's cache, unless its settings say otherwise. Logins and settings can sit right beside it, so
-/// only this exact folder is ever looked at.
+/// Where npm and Bun keep their caches, unless their settings say otherwise. Logins, settings and the
+/// tools themselves can sit right beside these, so only these exact folders are ever looked at.
 const NPM_CACHE: str = ".npm/_cacache"
+const BUN_CACHE: str = ".bun/install/cache"
 
-/// A report on nothing but the known caches in `home`.
-priv fn report_on_caches(home: str) -> Report needs { std.sys.Fs } {
+/// Adds every known cache in `home`, its real location, to `report`.
+priv fn add_caches(mut report: Report, home: str) needs { std.sys.Fs } {
+    add_cache(mut report, home, NPM_CACHE, "npm")
+    add_cache(mut report, home, BUN_CACHE, "bun")
+}
+
+/// A report on nothing but the cache that `tool` keeps at `path` in `home`.
+priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.sys.Fs } {
     let report = report_from(home, ["."], ProjectScan { projects: [], protected: [], unsearched: [], changes: [] })
-    add_npm_cache(mut report, home)
+    add_cache(mut report, home, path, tool)
     settle_report(mut report)
     report
 }
 
-/// Adds npm's cache in `home`, its real location, to `report`. Adds nothing when there isn't one.
-priv fn add_npm_cache(mut report: Report, home: str) needs { std.sys.Fs } {
-    let place = std.path.join(home, NPM_CACHE)
+/// Adds the cache that `tool` keeps at `path` in `home`. Adds nothing when there isn't one.
+priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs } {
+    let place = std.path.join(home, path)
     try {
         // The Mac's disk ignores capitals, so a difference in those isn't a link.
         if std.text.ascii_lower_str(std.sys.Fs.resolve(place)?) != std.text.ascii_lower_str(place) {
-            report.protected.push(Finding { path: NPM_CACHE, reason: FOLLOWS_NO_LINK })
+            report.protected.push(Finding { path: path.clone(), reason: FOLLOWS_NO_LINK })
             return
         }
-        let evidence = npm_evidence(place)?
+        let evidence = if tool == "npm" { npm_evidence(place)? } else { bun_evidence(place)? }
         if evidence.is_empty() {
-            report.protected.push(Finding { path: NPM_CACHE, reason: "it doesn't look like npm's cache" })
+            report.protected.push(Finding { path: path.clone(), reason: "it doesn't look like $tool's cache" })
             return
         }
         let size = tree_size(place)?
         for u in size.unmeasured { report.issues.push(Finding { path: std.path.relative(home, u.path), reason: u.reason.clone() }) }
         let complete = size.unmeasured.is_empty()
-        let strays = npm_strays(place, size.marked)?
+        // Only npm's names are checked so far.
+        let strays = if tool == "npm" { npm_strays(place, size.marked)? } else { [] }
         report.items.push(ReportItem {
             kind: PACKAGE_CACHE,
-            path: NPM_CACHE,
-            owner: "npm",
+            path: path.clone(),
+            owner: tool.clone(),
             last_changed: if complete { .Some(std.time.format_rfc3339(size.changed)) } else { .None },
             bytes: size.bytes,
             complete,
             contents: size.contents,
-            evidence,
-            // npm fills it again by itself, so there is no command to run.
+            evidence: [std.path.join(path, name) for name in evidence],
+            // The tool fills it again by itself, so there is no command to run.
             restore_command: "",
             restore_folder: "",
             strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
-            // Every name was checked, but only where it could be read.
-            contents_checked: complete,
+            // Names count as checked only where everything could be read.
+            contents_checked: tool == "npm" && complete,
         })
     } catch {
         std.sys.IoError { kind, .. } => {
-            if kind != .NotFound { report.issues.push(Finding { path: NPM_CACHE, reason: in_words(kind) }) }
+            if kind != .NotFound { report.issues.push(Finding { path: path.clone(), reason: in_words(kind) }) }
         },
-        NotDirectory { kind } => report.protected.push(Finding { path: NPM_CACHE, reason: "expected a folder, found a $kind" }),
+        NotDirectory { kind } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $kind" }),
     }
+}
+
+/// One of the files Bun keeps for each package it has looked up, named after a checksum of sixteen
+/// characters, or nothing when there is none.
+priv fn bun_evidence(cache: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    for entry in real_folder(cache)?.entries {
+        let name = entry.name
+        if entry.kind == .File && name.len() == 20 && name.ends_with(".npm") && is_number(name[0..16], true) { return [name.clone()] }
+    }
+    []
 }
 
 /// The two folders npm always makes in its cache, or nothing unless both are there. The numbers at
@@ -63,8 +81,8 @@ priv fn npm_evidence(cache: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
     let index: Vec<str> = []
     for entry in real_folder(cache)?.entries {
         if entry.kind != .Dir { continue }
-        if is_versioned(entry.name, "content-v") { packages.push("$NPM_CACHE/${entry.name}") }
-        if is_versioned(entry.name, "index-v") { index.push("$NPM_CACHE/${entry.name}") }
+        if is_versioned(entry.name, "content-v") { packages.push(entry.name.clone()) }
+        if is_versioned(entry.name, "index-v") { index.push(entry.name.clone()) }
     }
     if packages.is_empty() || index.is_empty() { return [] }
     for path in index { packages.push(path.clone()) }

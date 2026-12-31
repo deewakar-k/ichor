@@ -83,11 +83,11 @@ priv fn what_changed(frozen: FrozenItem, now: std.time.Timestamp, home: str, our
 }
 
 /// Why the item would be left alone now, or `None` when it wouldn't. Looks only at its own project, or
-/// only at the caches.
+/// only at that cache.
 priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs } {
     try {
         if std.sys.Fs.resolve(frozen.target)? != frozen.target { return .Some("the folder it was in is somewhere else now") }
-        let report = if frozen.item.kind == PACKAGE_CACHE { report_on_caches(frozen.root) } else {
+        let report = if frozen.item.kind == PACKAGE_CACHE { report_on_cache(frozen.root, frozen.item.path, frozen.item.owner) } else {
             let project = std.path.normalize(std.path.join(frozen.root, frozen.item.owner))
             report_from(frozen.root, ["."], scan_from(frozen.within, project, ours)?)
         }

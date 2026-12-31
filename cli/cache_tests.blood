@@ -196,3 +196,50 @@ test "npm working while ichor waits takes the cache out of the batch" {
         assert std.sys.Fs.exists(CACHE)? && !std.sys.Fs.exists(APP)?
     }
 }
+
+const BUN: str = "/Users/me/.bun/install/cache"
+
+/// A Bun cache with thirty bytes in it, in `home`.
+priv fn add_bun_cache(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$home/.bun/install/cache/react@19.0.0@@@1")?
+    std.sys.write_text("$home/.bun/install/cache/react@19.0.0@@@1/index.js", "01234567890123456789")?
+    std.sys.write_text("$home/.bun/install/cache/02b5f9d5deabbc9a.npm", "0123456789")?
+}
+
+test "bun's cache is shown in full, but not offered for cleaning yet" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        add_bun_cache("/Users/me")?
+        // Bun itself, and the tools installed with it, live beside the cache.
+        std.sys.Fs.make_dir_all("/Users/me/.bun/bin")?
+        std.sys.write_text("/Users/me/.bun/bin/bun", "program")?
+        assert say("scan --verbose", "")?.1.starts_with("package caches: 42 bytes\n  30 bytes  ~/.bun/install/cache  400 days ago  only shown for now\n  12 bytes  ~/.npm/_cacache       400 days ago\n\n")
+        let item = scanned()?.items[0].clone()
+        assert item.kind == "package_cache" && item.owner == "bun" && item.path == ".bun/install/cache" && item.bytes == 30
+        assert item.evidence == [".bun/install/cache/02b5f9d5deabbc9a.npm"] && !item.contents_checked
+        assert say("scan", "")?.1.starts_with("16 bytes can be cleaned\n\n  12 bytes  package caches\n")
+        assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("$BUN/react@19.0.0@@@1/index.js")?
+    }
+}
+
+test "a folder in bun's place without bun's own files isn't counted, and a link isn't followed" {
+    for name in ["02b5f9d5deabbc9.npm", "02b5f9d5deabbc9a0.npm", "02b5f9d5deabbc9a.txt", "02b5f9d5deabbc9a", "02B5F9D5DEABBC9A.npm", "holiday-photos-1.npm", "folder"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_bun_cache("/Users/me")?
+            std.sys.Fs.rename("$BUN/02b5f9d5deabbc9a.npm", "$BUN/$name")?
+            if name == "folder" { std.sys.Fs.make_dir_all("$BUN/02b5f9d5deabbc9a.npm")? }
+            assert scanned()?.items.len() == 2 && say("scan --verbose", "")?.1.contains("\n  ~/.bun/install/cache  it doesn't look like bun's cache\n")
+        }
+    }
+    for link in [".bun", ".bun/install", ".bun/install/cache"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_bun_cache("/outside")?
+            std.sys.Fs.make_dir_all(std.path.parent("/Users/me/$link") ?? "")?
+            std.sys.Fs.symlink("/outside/$link", "/Users/me/$link")?
+            assert scanned()?.items.len() == 2 && say("scan --verbose", "")?.1.contains("\n  ~/.bun/install/cache  a link, so ichor didn't follow it\n")
+        }
+    }
+}
