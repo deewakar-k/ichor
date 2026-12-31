@@ -9,6 +9,8 @@ ichor clean    move it to the trash
 ichor undo     put it back
 
 more
+  ichor scan --deep      look in the rest of your home folder too
+  ichor clean --deep     and clean what that finds
   ichor scan --verbose   every path, and why some are left alone
   ichor scan <folder>    look only there
   ichor scan --json      for programs and agents
@@ -32,19 +34,21 @@ enum Request {
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } {
     let json = args.contains("--json")
     let verbose = args.contains("--verbose")
-    let request = parse([a.clone() for a in args if a != "--json" && a != "--verbose"])
+    let deep = args.contains("--deep")
+    let request = parse([a.clone() for a in args if a != "--json" && a != "--verbose" && a != "--deep"])
+    let whole_home = request is .Clean || request is .Scan { folder: .None }
     let folder = match request {
         .Scan { folder: .Some(folder) } => folder.clone(),
         _ => "your home folder",
     }
-    if request is .Wrong || (json && !(request is .Scan { .. })) || (verbose && !(request is .Scan { .. } || request is .Clean)) {
+    if request is .Wrong || (deep && !whole_home) || (json && !(request is .Scan { .. })) || (verbose && !(request is .Scan { .. } || request is .Clean)) {
         std.sys.Stdio.eprintln("that isn't something ichor understands. try: ichor --help")
         return 2
     }
     try {
         match request {
-            .Scan { folder } => scan(folder, json, verbose)?,
-            .Clean => clean(verbose)?,
+            .Scan { folder } => scan(folder, json, verbose, deep)?,
+            .Clean => clean(verbose, deep)?,
             .Undo => undo()?,
             .Help => {
                 std.sys.Stdio.write_out(HELP)?
@@ -84,7 +88,7 @@ priv fn style() -> ichor.Style needs { std.sys.Env, std.sys.Stdio } { ichor.Styl
 
 priv fn clean_name(text: str) -> str { std.text.escape_term_hazards(text) }
 
-priv fn scan(named: Option<str>, json: bool, verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn scan(named: Option<str>, json: bool, verbose: bool, deep: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
     let started = std.sys.Clock.now()
     let report = if named is .Some(folder) { ichor.report_on(folder)? } else {
         let home = ichor.home_folder()
@@ -92,13 +96,23 @@ priv fn scan(named: Option<str>, json: bool, verbose: bool) -> u8 needs { std.sy
             std.sys.Stdio.eprintln("it isn't clear where your home folder is. name a folder instead: ichor scan <folder>")
             return 1
         }
-        ichor.report_on_home(home, json || verbose)?
+        look_at_home(home, ichor.Reach { deep, everything: json || verbose })?
     }
     report.judge(std.sys.Clock.wall(), ichor.home_folder())
     let took = (std.sys.Clock.now() - started) / 1_000_000
     std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else if verbose { report.details(style(), std.sys.Clock.wall(), took) } else { report.summary(style()) })?
-    if !json && !verbose && report.leads_to_clean() { std.sys.Stdio.write_out("\nrun ichor clean\n")? }
+    if !json && !verbose && report.leads_to_clean() { std.sys.Stdio.write_out("\nrun ichor clean${if deep { " --deep" } else { "" }}\n")? }
     if tell_missed(report, json || verbose) { 3 } else { 0 }
+}
+
+/// Scans the home folder. A deep scan can take a while, so on a terminal it says what it is doing, and
+/// wipes that line when it is done.
+priv fn look_at_home(home: str, reach: ichor.Reach) -> ichor.Report needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+    let says_so = reach.deep && std.sys.Stdio.is_tty(2)
+    if says_so { std.sys.Stdio.write_err_bytes("looking further...")? }
+    let found = ichor.report_on_home(home, reach)?
+    if says_so { std.sys.Stdio.write_err_bytes("\r                  \r")? }
+    found
 }
 
 /// Says that something couldn't be read, with `by_name` also what. Answers whether there was anything.
@@ -116,7 +130,7 @@ priv fn tell_missed(report: ichor.Report, by_name: bool) -> bool needs { std.sys
 }
 
 /// Takes one batch from the whole home folder, after one question.
-priv fn clean(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn clean(verbose: bool, deep: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
     if !person_present() {
         std.sys.Stdio.eprintln("clean needs a person at a terminal. to only look, use: ichor scan")
         return 1
@@ -127,7 +141,7 @@ priv fn clean(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.F
         std.sys.Stdio.eprintln("it isn't clear where your home folder is")
         return 1
     }
-    let report = ichor.report_on_home(home, false)?
+    let report = look_at_home(home, ichor.Reach { deep, everything: false })?
     report.judge(std.sys.Clock.wall(), home)
     // Frozen before it is shown, so what the person reads is what they say yes to.
     let batch = report.freeze()

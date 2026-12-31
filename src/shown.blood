@@ -49,8 +49,8 @@ priv fn add_known_places(mut report: Report, home: str) needs { std.sys.Fs } {
     for (kind, owner, path, _) in KNOWN_PLACES {
         let place = std.path.join(home, path)
         try {
-            if !is_reached_directly(place)? {
-                report.protected.push(Finding { path: path.clone(), reason: FOLLOWS_NO_LINK })
+            if why_closed(place, home)? is .Some(reason) {
+                report.protected.push(Finding { path: path.clone(), reason })
                 continue
             }
             let size = tree_size(place)?
@@ -78,11 +78,4 @@ priv fn add_known_places(mut report: Report, home: str) needs { std.sys.Fs } {
             NotDirectory { kind: found } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $found" }),
         }
     }
-}
-
-/// Whether `place` exists and no link leads to it. Fails when nothing is there.
-priv fn is_reached_directly(place: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    let _ = std.sys.Fs.stat(place)?
-    // The Mac's disk ignores capitals, so a difference in those isn't a link.
-    std.text.ascii_lower_str(std.sys.Fs.resolve(place)?) == std.text.ascii_lower_str(place)
 }

@@ -10,7 +10,7 @@ pub fn Report.summary(report: Report, s: Style) -> str {
     let batch = only(report, false)
     let within = if report.complete { "" } else { " in what could be read" }
     if report.items.is_empty() {
-        let hint = if report.protected.is_empty() { "look somewhere else: ichor scan <folder>" } else { "see what was skipped: ichor scan --verbose" }
+        let hint = if !report.protected.is_empty() { "see what was skipped: ichor scan --verbose" } else if report.deep || searched_everything(report) { "look somewhere else: ichor scan <folder>" } else { "look further: ichor scan --deep" }
         return "nothing found$within\n\n${paint(s, .Dim, hint)}\n"
     }
     if batch.items.is_empty() {
@@ -57,6 +57,8 @@ priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
     if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
     let left = only(report, true)
     if !left.items.is_empty() { push_left_alone(mut out, left, s) }
+    let deeper = found_deeper(report)
+    if report.deep && !deeper.items.is_empty() { out.push("${label("found by looking further", s)} ${human_size(deeper.measured_bytes)} in ${counted(deeper.items.len(), "item")}\n") }
     out.push("\n${totals(report, s, took_ms, !report.complete)}\n")
 }
 

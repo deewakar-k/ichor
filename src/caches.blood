@@ -34,7 +34,7 @@ priv fn add_caches(mut report: Report, home: str) needs { std.sys.Fs } {
 
 /// A report on nothing but the cache that `tool` keeps at `path` in `home`.
 priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.sys.Fs } {
-    let report = report_from(home, ["."], ProjectScan { projects: [], protected: [], unsearched: [], changes: [] })
+    let report = report_from(home, ["."], no_projects())
     add_cache(mut report, home, path, tool)
     settle_report(mut report)
     report
@@ -44,8 +44,8 @@ priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.s
 priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs } {
     let place = std.path.join(home, path)
     try {
-        if !is_reached_directly(place)? {
-            report.protected.push(Finding { path: path.clone(), reason: FOLLOWS_NO_LINK })
+        if why_closed(place, home)? is .Some(reason) {
+            report.protected.push(Finding { path: path.clone(), reason })
             return
         }
         let evidence = if path == NPM_CACHE { npm_evidence(place)? } else if path == BUN_CACHE { bun_evidence(place)? } else { tool_evidence(path, place)? }

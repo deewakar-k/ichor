@@ -51,6 +51,8 @@ pub struct ProjectScan {
     /// Folders that could not be searched, so projects inside them are missing here.
     pub unsearched: Vec<Unmeasured>,
     priv changes: Vec<Change>,
+    /// The drive being searched. No other one is gone into.
+    priv dev: u64,
 }
 
 /// The newest change directly in one folder, or `None` when something there could not be read.
@@ -61,6 +63,15 @@ priv struct Change {
 
 priv fn skip(mut scan: ProjectScan, path: str, reason: str) {
     scan.unsearched.push(Unmeasured { path: path.clone(), reason: reason.clone() })
+    scan.changes.push(Change { folder: path.clone(), newest: .None })
+}
+
+priv fn no_projects() -> ProjectScan { ProjectScan { projects: [], protected: [], unsearched: [], changes: [], dev: 0 } }
+
+/// Files `path` under `protected`. Nobody knows what happened in there, so the project around it has no
+/// known date either.
+priv fn leave_out(mut scan: ProjectScan, path: str, reason: str) {
+    scan.protected.push(ProtectedFolder { path: path.clone(), reason: reason.clone() })
     scan.changes.push(Change { folder: path.clone(), newest: .None })
 }
 
@@ -79,13 +90,16 @@ priv struct Touched {
 /// Searches `start`, looking for proof as far up as `root`. A date that only ichor's own move gave a
 /// folder, as listed in `ours`, doesn't count as somebody using the project.
 priv fn scan_from(root: str, start: str, ours: Vec<Touched>) -> ProjectScan needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let scan = ProjectScan { projects: [], protected: [], unsearched: [], changes: [] }
+    let top = opened(start, ours)?
+    let scan = no_projects()
+    scan.dev = top.dev
     let pending: Vec<str> = []
-    search_entries(root, start, opened(start, ours)?, mut scan, mut pending)
+    search_entries(root, start, top, mut scan, mut pending)
     loop {
         let folder = pending.pop() ?? break
         try {
-            search_entries(root, folder, opened(folder, ours)?, mut scan, mut pending)
+            let inside = opened(folder, ours)?
+            if inside.dev != scan.dev { leave_out(mut scan, folder, OTHER_DRIVE) } else { search_entries(root, folder, inside, mut scan, mut pending) }
         } catch {
             std.sys.IoError { kind, .. } => skip(mut scan, folder, in_words(kind)),
             NotDirectory { kind } => skip(mut scan, folder, "changed into a $kind during the scan"),
@@ -153,6 +167,10 @@ priv fn find_dependencies(root: str, modules: str, mut scan: ProjectScan) -> Opt
             let strays = find_strays(modules, size.marked, lockfiles, folder)?
             .Some(Dependencies { size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), strays })
         } catch {
+            Doubt { reason } => {
+                leave_out(mut scan, modules, reason)
+                .None
+            },
             std.sys.IoError { kind, .. } => {
                 skip(mut scan, modules, in_words(kind))
                 .None
@@ -189,7 +207,8 @@ priv fn find_build(project: str, folder: str, mut scan: ProjectScan) -> Option<N
 }
 
 /// The size of `folder`, whose newest change then counts for its project.
-priv fn ProjectScan.measure(mut scan: ProjectScan, folder: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+priv fn ProjectScan.measure(mut scan: ProjectScan, folder: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory, Doubt } {
+    if std.sys.Fs.stat(folder)?.dev != scan.dev { fail Doubt { reason: OTHER_DRIVE } }
     let size = tree_size(folder)?
     scan.changes.push(Change { folder: folder.clone(), newest: if size.unmeasured.is_empty() { .Some(size.changed) } else { .None } })
     size

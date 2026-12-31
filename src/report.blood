@@ -17,6 +17,8 @@ pub struct Report {
     pub root: str,
     /// The folders in `root` that were searched: "." when that is all of it.
     pub searched: Vec<str>,
+    /// Whether the rest of the home folder was searched too, not just the usual code folders.
+    pub deep: bool,
     /// False when anything below `root` could not be read. `issues` says what.
     pub complete: bool,
     pub measured_bytes: u64,
@@ -95,6 +97,7 @@ priv fn report_from(root: str, searched: Vec<str>, scan: ProjectScan) -> Report 
         schema_version: SCHEMA_VERSION,
         root: root.clone(),
         searched: searched.clone(),
+        deep: false,
         complete: true,
         measured_bytes: 0,
         items,

@@ -1,0 +1,93 @@
+/// `--deep` looks in the rest of the home folder. It finds more, and is exactly as careful.
+namespace ichor.cli
+
+/// The PRD's proof of deep coverage: forgotten projects outside the usual folders, one inside another, a
+/// project in use, a shared cache, an installer and a model, plus places that stay closed.
+priv fn add_neglected_home() needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    set_up()?
+    add_npm_cache("/Users/me")?
+    for path in ["Documents/2021/portfolio", "Documents/2021/portfolio/packages/theme", "Old Stuff/shop", "Desktop/demo", ".hidden/tool", "Library/thing", "Pictures/site", ".Trash/gone"] { add_app("/Users/me/$path")? }
+    std.sys.write_text("/Users/me/Desktop/demo/node_modules/photo.jpg", "mine")?
+    put("/Users/me/Downloads/big-installer.dmg", "0123456789")?
+    put("/Users/me/.ollama/models/blob", "0123456789")?
+}
+
+const LOOKING: str = "looking further...\r                  \r"
+
+test "deep finds the forgotten projects, once each, and nothing in closed places" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_neglected_home()?
+        assert found_by("scan")? == "/Users/me: code/app, code/clients/chat, npm, ollama"
+        assert found_by("scan --deep")? == "/Users/me: Desktop/demo, Documents/2021/portfolio, Documents/2021/portfolio/packages/theme, Old Stuff/shop, code/app, code/clients/chat, npm, ollama"
+        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\n  12 bytes  package caches\n  10 bytes  old project packages\n\nrun ichor clean --deep\n$LOOKING")
+        assert say("--deep", "")? == say("scan --deep", "")?
+        let text = say("scan --deep --verbose", "")?.1
+        assert text.contains("\nfound by looking further: 12 bytes in 4 items\n") && text.contains("  ~/Desktop/demo/node_modules                             400 days ago  1 thing inside may be yours\n")
+        assert !text.contains("installer") && !say("scan --verbose", "")?.1.contains("looking further")
+        let _ = say("scan --deep --json", "")?
+        assert std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?.deep && !scanned()?.deep
+    }
+}
+
+test "clean --deep takes the same kinds of things from more places, after the same question" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_neglected_home()?
+        let before = everything()?
+        assert say("clean --deep", "n\n")?.0 == 1 && everything()? == before
+        let (status, out) = say("clean --deep", "y\n")?
+        assert status == 0 && out.contains("move to the trash? [y/N] ") && out.contains("22 bytes moved to the trash")
+        for gone in ["Documents/2021/portfolio", "Documents/2021/portfolio/packages/theme", "Old Stuff/shop", "code/app"] { assert !std.sys.Fs.exists("/Users/me/$gone/node_modules")? && std.sys.Fs.exists("/Users/me/$gone/package.json")? }
+        for kept in ["Desktop/demo/node_modules/photo.jpg", ".hidden/tool/node_modules", "Library/thing/node_modules", "Pictures/site/node_modules", "Downloads/big-installer.dmg", ".ollama/models/blob"] { assert std.sys.Fs.exists("/Users/me/$kept")? }
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("/Users/me/Old Stuff/shop/node_modules/react")?
+    }
+}
+
+test "deep needs no folder and goes with scan and clean only" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        for bad in ["scan /Users/me/code --deep", "undo --deep", "--help --deep", "--version --deep"] { assert say(bad, "y\n")? == (2, "that isn't something ichor understands. try: ichor --help\n") }
+        assert say("--help", "")?.1.contains("ichor scan --deep")
+        std.sys.Stdio.Capture.set_tty(false)
+        assert !say("scan --deep", "")?.1.contains("looking")
+    }
+}
+
+test "with nothing found, the hint is to look further, and then to name a folder" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        std.sys.Env.Test.set("HOME", "/Users/me")
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        std.sys.Fs.make_dir_all("/Users/me/empty")?
+        assert say("scan", "")? == (0, "nothing found\n\nlook further: ichor scan --deep\n")
+        assert say("scan --deep", "")? == (0, "nothing found\n\nlook somewhere else: ichor scan <folder>\n")
+    }
+}
+
+/// Another drive is attached in several places: folders of its own, inside a package, and as a whole
+/// `node_modules` and a whole cache.
+priv layer OtherDrive: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let found = std.sys.Fs.stat(path)?
+        if "$path/".contains("/drive/") || path.starts_with(CHAT) || path.starts_with(CACHE) { found.dev += 1 }
+        found
+    }
+    ..
+}
+
+test "ichor never goes into another drive" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        for path in ["drive/theirs", "code/drive/theirs", "Backup/drive/theirs"] { add_app("/Users/me/$path")? }
+        put("$APP/react/drive/huge", "0123456789")?
+        provide { OtherDrive } { provide { PretendTrash } {
+            assert found_by("scan --deep")? == "/Users/me: code/app"
+            let text = say("scan --deep --verbose", "")?.1
+            for path in ["drive", "code/drive", "Backup/drive", "code/clients/chat/node_modules", ".npm/_cacache"] { assert text.contains("\n  ~/$path ") }
+            assert text.contains("  on another drive, so ichor didn't go in\n")
+            // Packages with a drive inside can't be measured in full, so they stay.
+            assert text.contains("\n  ~/code/app/node_modules/react/drive: on another drive, so ichor didn't go in\n")
+            let _ = say("clean --deep", "y\n")?
+            assert std.sys.Fs.exists("$APP/react/drive/huge")? && std.sys.Fs.exists(CHAT)? && std.sys.Fs.exists(CACHE)?
+        } }
+    }
+}

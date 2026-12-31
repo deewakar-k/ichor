@@ -18,13 +18,18 @@ priv struct Folder {
     entries: Vec<std.sys.DirEntry>,
     /// When something was last added to, removed from or renamed in the folder.
     changed: std.time.Timestamp,
+    /// The number macOS gives the drive it is on.
+    dev: u64,
 }
+
+/// Why a folder on another drive isn't looked into: it may be slow, or somebody else's.
+const OTHER_DRIVE: str = "on another drive, so ichor didn't go in"
 
 /// The folder at `dir`, after checking that `dir` itself is a folder and not a link to one.
 priv fn real_folder(dir: str) -> Folder needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let folder = std.sys.Fs.stat(dir)?
     if folder.kind != .Dir { fail NotDirectory { kind: folder.kind } }
-    Folder { entries: std.sys.Fs.list(dir)?, changed: folder.modified }
+    Folder { entries: std.sys.Fs.list(dir)?, changed: folder.modified, dev: folder.dev }
 }
 
 /// The total logical size of the regular files directly inside `dir`. Nested folders and links

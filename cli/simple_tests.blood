@@ -25,7 +25,7 @@ test "an empty home is one line and one hint" {
         std.sys.Env.Test.set("NO_COLOR", "1")
         std.sys.Stdio.Capture.set_tty(true)
         std.sys.Fs.make_dir_all("/Users/me/code/empty")?
-        assert say("scan", "")? == (0, "nothing found\n\nlook somewhere else: ichor scan <folder>\n")
+        assert say("scan", "")? == (0, "nothing found\n\nlook further: ichor scan --deep\n")
         std.sys.Fs.make_dir_all("/Users/me/code/empty/node_modules")?
         assert say("scan", "")? == (0, "nothing found\n\nsee what was skipped: ichor scan --verbose\n")
     }
@@ -42,7 +42,7 @@ test "what couldn't be read is one line, and --verbose names it" {
             let text = say("scan --verbose", "")?.1
             assert text.contains("at least 4 bytes can be cleaned") && text.ends_with("\n  ~/code/locked: permission denied\n")
             assert say("clean", "y\n")?.0 == 0
-            assert say("scan", "")? == (3, "nothing found in what could be read\n\nlook somewhere else: ichor scan <folder>\n$missed")
+            assert say("scan", "")? == (3, "nothing found in what could be read\n\nlook further: ichor scan --deep\n$missed")
         } }
     }
 }
