@@ -54,6 +54,7 @@ body {
 
 .site-header {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1lh;
   font-size: clamp(0.875rem, 2vw, 0.9375rem);
   line-height: 1.65;
@@ -289,6 +290,7 @@ body {
 }
 
 .command-line {
+  flex: 1;
   display: flex;
   gap: 1ch;
   min-width: 0;
@@ -299,8 +301,15 @@ body {
 .command-box code {
   font: inherit;
   color: var(--fg-bright);
-  overflow-wrap: anywhere;
   user-select: all;
+  /* One line. A long command fades out before the copy button, and scrolls.
+     The padding is as wide as the fade, so the end is readable once scrolled. */
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  white-space: nowrap;
+  padding-right: 3rem;
+  mask-image: linear-gradient(to left, transparent, #000 3rem);
 }
 
 .command-box button {
@@ -342,6 +351,7 @@ body {
 .safety,
 .safety dl {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1lh;
   font-size: clamp(0.875rem, 2vw, 0.9375rem);
   line-height: 1.65;
