@@ -1,0 +1,35 @@
+:root {
+  color-scheme: dark;
+
+  /* Blood — surfaces and ink */
+  --bg: #0a0a0a;
+  --surface: #161616;
+  --visual: #4b1a26;
+  --border: #262626;
+  --comment: #686868;
+  --stone: #a8a195;
+  --fg: #e3e1dd;
+  --fg-bright: #f2f2f2;
+
+  /* Accents and syntax */
+  --crimson: #dc1f3a;
+  --bright: #ff4258;
+  --soft: #d94a5e;
+  --gold: #d1bc8c;
+  --sage: #9ccb7e;
+  --steel: #7a95ad;
+  --verdigris: #78a8a3;
+  --plum: #b86b86;
+}
+
+body {
+  margin: 0;
+  background-color: var(--bg);
+  color: var(--fg);
+  accent-color: var(--crimson);
+}
+
+::selection {
+  background-color: var(--visual);
+  color: var(--fg-bright);
+}
