@@ -27,22 +27,17 @@ priv fn is_known_tool(tool: str) -> bool {
     false
 }
 
-/// Adds every known cache in `home`, its real location, to `report`. Without `everything`, only the ones
-/// clean may take.
-priv fn add_caches(mut report: Report, home: str, everything: bool) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
-    for (tool, path) in CACHES { if everything || is_movable(path) { add_cache(mut report, home, path, tool) } }
-}
-
 /// A report on nothing but the cache that `tool` keeps at `path` in `home`.
 priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     let report = report_from(home, ["."], no_projects())
-    add_cache(mut report, home, path, tool)
+    add_cache(mut report, home, Known { kind: PACKAGE_CACHE, owner: tool.clone(), path: path.clone() })
     settle_report(mut report)
     report
 }
 
-/// Adds the cache that `tool` keeps at `path` in `home`. Adds nothing when there isn't one.
-priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+priv fn add_cache(mut report: Report, home: str, known: Known) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+    let path = known.path
+    let tool = known.owner
     let place = std.path.join(home, path)
     try {
         if why_closed(place, home)? is .Some(reason) {

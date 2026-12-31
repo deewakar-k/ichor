@@ -26,45 +26,43 @@ priv fn is_app_cache(path: str) -> bool {
     false
 }
 
-/// Adds every app cache in `home`, its real location, to `report`, or only the one at `wanted`.
-priv fn add_app_caches(mut report: Report, home: str, wanted: Option<str>) needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
-    for (owner, bundle, path) in APP_CACHES {
-        if wanted is .Some(one) && one != path { continue }
-        let place = std.path.join(home, path)
-        try {
-            if why_closed(place, home)? is .Some(reason) {
-                report.protected.push(Finding { path: path.clone(), reason })
-                continue
-            }
-            if !looks_like_app_cache(path, place) {
-                report.protected.push(Finding { path: path.clone(), reason: "it doesn't look like $owner's cache" })
-                continue
-            }
-            let strays = app_strays(path, place, owner)
-            let size = tree_size(place)?
-            let complete = size.unmeasured.is_empty()
-            if !complete { report.issues.push(Finding { path: path.clone(), reason: "part of it couldn't be read" }) }
-            report.items.push(ReportItem {
-                kind: APP_CACHE,
-                path: path.clone(),
-                owner: owner.clone(),
-                last_changed: if complete { .Some(std.time.format_rfc3339(size.changed)) } else { .None },
-                bytes: size.bytes,
-                complete,
-                contents: size.contents,
-                evidence: [],
-                restore_command: "",
-                restore_folder: "",
-                strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
-                contents_checked: complete,
-                app_open: Apps.is_open(bundle),
-            })
-        } catch {
-            std.sys.IoError { kind, .. } => {
-                if kind != .NotFound { report.issues.push(Finding { path: path.clone(), reason: in_words(kind) }) }
-            },
-            NotDirectory { kind } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $kind" }),
+priv fn add_app_cache(mut report: Report, home: str, known: Known) needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
+    let path = known.path
+    let owner = known.owner
+    let place = std.path.join(home, path)
+    try {
+        if why_closed(place, home)? is .Some(reason) {
+            report.protected.push(Finding { path: path.clone(), reason })
+            return
         }
+        if !looks_like_app_cache(path, place) {
+            report.protected.push(Finding { path: path.clone(), reason: "it doesn't look like $owner's cache" })
+            return
+        }
+        let strays = app_strays(path, place, owner)
+        let size = tree_size(place)?
+        let complete = size.unmeasured.is_empty()
+        if !complete { report.issues.push(Finding { path: path.clone(), reason: "part of it couldn't be read" }) }
+        report.items.push(ReportItem {
+            kind: APP_CACHE,
+            path: path.clone(),
+            owner: owner.clone(),
+            last_changed: if complete { .Some(std.time.format_rfc3339(size.changed)) } else { .None },
+            bytes: size.bytes,
+            complete,
+            contents: size.contents,
+            evidence: [],
+            restore_command: "",
+            restore_folder: "",
+            strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
+            contents_checked: complete,
+            app_open: Apps.is_open(known.bundle),
+        })
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind != .NotFound { report.issues.push(Finding { path: path.clone(), reason: in_words(kind) }) }
+        },
+        NotDirectory { kind } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $kind" }),
     }
 }
 

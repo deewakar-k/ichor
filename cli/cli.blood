@@ -183,7 +183,7 @@ priv fn scan(named: Option<str>, options: Options) -> u8 needs { std.sys.Clock, 
             std.sys.Stdio.eprintln("it isn't clear where your home folder is. name a folder instead: ichor scan <folder>")
             return 1
         }
-        look_at_home(home, ichor.Reach { deep: options.deep, everything: options.json || options.verbose || ichor.asks_for_shown(options.only) })?
+        look_at_home(home, reach_of(options, options.json || options.verbose || ichor.asks_for_shown(options.only)))?
     }
     report.narrow(options.only, options.excluded)
     report.judge(std.sys.Clock.wall(), ichor.home_folder())
@@ -192,6 +192,8 @@ priv fn scan(named: Option<str>, options: Options) -> u8 needs { std.sys.Clock, 
     if !options.json && !options.verbose && report.leads_to_clean() { std.sys.Stdio.write_out("\nrun ichor clean${repeated(options)}\n")? }
     if tell_missed(report, options.json || options.verbose, options.json) { 3 } else { 0 }
 }
+
+priv fn reach_of(options: Options, everything: bool) -> ichor.Reach { ichor.Reach { deep: options.deep, everything, only: options.only.clone(), excluded: options.excluded.clone() } }
 
 /// The flags that decide what a clean would take, to repeat in the next step. Filters were checked before,
 /// so they are safe to print.
@@ -239,7 +241,7 @@ priv fn clean(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
         std.sys.Stdio.eprintln("it isn't clear where your home folder is")
         return 1
     }
-    let report = look_at_home(home, ichor.Reach { deep: options.deep, everything: false })?
+    let report = look_at_home(home, reach_of(options, false))?
     report.narrow(options.only, options.excluded)
     report.judge(std.sys.Clock.wall(), home)
     // Frozen before it is shown, so what the person reads is what they say yes to.
@@ -266,7 +268,7 @@ priv fn plan(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys
         std.sys.Stdio.eprintln("it isn't clear where your home folder is")
         return 1
     }
-    let report = look_at_home(home, ichor.Reach { deep: options.deep, everything: false })?
+    let report = look_at_home(home, reach_of(options, false))?
     report.narrow(options.only, options.excluded)
     report.judge(std.sys.Clock.wall(), home)
     let batch = report.freeze()

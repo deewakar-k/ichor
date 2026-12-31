@@ -107,7 +107,7 @@ priv fn look_again(item: ReportItem, root: str, within: str, ours: Vec<Touched>)
     if item.kind == PACKAGE_CACHE { return report_on_cache(root, item.path, item.owner) }
     if item.kind == APP_CACHE {
         let report = report_from(root, ["."], no_projects())
-        add_app_caches(mut report, root, .Some(item.path.clone()))
+        for (owner, bundle, path) in APP_CACHES { if path == item.path { add_app_cache(mut report, root, Known { kind: APP_CACHE, owner: owner.clone(), path: path.clone(), bundle: bundle.clone() }) } }
         settle_report(mut report)
         return report
     }

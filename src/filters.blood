@@ -16,29 +16,33 @@ pub fn asks_for_shown(names: Vec<str>) -> bool {
     false
 }
 
-priv fn fits_filter(item: ReportItem, name: str) -> bool {
+priv fn fits_filter(kind: str, owner: str, name: str) -> bool {
     match name {
-        "caches" => item.kind == PACKAGE_CACHE,
-        "node_modules" => item.kind == DEPENDENCIES,
-        "next" => item.kind == NEXT_OUTPUT,
-        "apps" => item.kind == APP_CACHE,
-        "logs" => item.kind == LOGS,
-        "xcode" => item.kind == XCODE,
-        "ai" => item.kind == AI_SESSIONS || item.kind == AI_MODELS,
-        _ => item.kind == PACKAGE_CACHE && item.owner == name,
+        "caches" => kind == PACKAGE_CACHE,
+        "node_modules" => kind == DEPENDENCIES,
+        "next" => kind == NEXT_OUTPUT,
+        "apps" => kind == APP_CACHE,
+        "logs" => kind == LOGS,
+        "xcode" => kind == XCODE,
+        "ai" => kind == AI_SESSIONS || kind == AI_MODELS,
+        _ => kind == PACKAGE_CACHE && owner == name,
     }
 }
 
+/// Whether `only` names this kind of storage, or is empty, and `excluded` doesn't name it.
+priv fn is_wanted(kind: str, owner: str, only: Vec<str>, excluded: Vec<str>) -> bool {
+    let wanted = only.is_empty()
+    for name in only { if fits_filter(kind, owner, name) { wanted = true } }
+    for name in excluded { if fits_filter(kind, owner, name) { wanted = false } }
+    wanted
+}
+
+/// Whether anything that sits in projects is wanted. Who owns it doesn't matter to any filter.
+priv fn wants_projects(only: Vec<str>, excluded: Vec<str>) -> bool { is_wanted(DEPENDENCIES, "", only, excluded) || is_wanted(NEXT_OUTPUT, "", only, excluded) }
+
 /// Keeps what `only` names, or everything when it is empty, and then drops what `excluded` names.
 pub fn Report.narrow(mut report: Report, only: Vec<str>, excluded: Vec<str>) {
-    let kept: Vec<ReportItem> = []
-    for item in report.items {
-        let wanted = only.is_empty()
-        for name in only { if fits_filter(item, name) { wanted = true } }
-        for name in excluded { if fits_filter(item, name) { wanted = false } }
-        if wanted { kept.push(item.clone()) }
-    }
-    report.items = kept
+    report.items = [item.clone() for item in report.items if is_wanted(item.kind, item.owner, only, excluded)]
     report.only = only.clone()
     report.excluded = excluded.clone()
     settle_report(mut report)

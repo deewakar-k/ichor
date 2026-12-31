@@ -13,12 +13,40 @@ const FOLLOWS_NO_LINK: str = "a link, so ichor didn't follow it"
 const CLOSED_FOLDERS: [str; 5] = ["applications", "library", "movies", "music", "pictures"]
 
 /// How far a scan of the home folder goes. None of it changes what clean may take.
-@derive(Copy)
 pub struct Reach {
     /// Also look for projects outside the usual code folders.
     pub deep: bool,
     /// Also measure what clean never takes, which can be slow.
     pub everything: bool,
+    /// The filters. What they leave out isn't looked at.
+    pub only: Vec<str>,
+    pub excluded: Vec<str>,
+}
+
+/// A place in the home folder that is known to take up space.
+priv struct Known {
+    kind: str,
+    /// The tool or app it belongs to.
+    owner: str,
+    /// Where it is, starting from the home folder.
+    path: str,
+    /// The app that has to be closed, like `Slack.app`. Empty when there is none.
+    bundle: str = "",
+}
+
+/// Every known place that `reach` asks for, whether it exists or not.
+priv fn known_places(reach: Reach) -> Vec<Known> {
+    let places: Vec<Known> = []
+    for (tool, path) in CACHES { if reach.everything || is_movable(path) { places.push(Known { kind: PACKAGE_CACHE, owner: tool.clone(), path: path.clone() }) } }
+    for (owner, bundle, path) in APP_CACHES { places.push(Known { kind: APP_CACHE, owner: owner.clone(), path: path.clone(), bundle: bundle.clone() }) }
+    if reach.everything { for (kind, owner, path, _) in KNOWN_PLACES { places.push(Known { kind: kind.clone(), owner: owner.clone(), path: path.clone() }) } }
+    places.retain { p => is_wanted(p.kind, p.owner, reach.only, reach.excluded) }
+    places
+}
+
+/// Adds what is at the known place `known` in `home`. Adds nothing when there isn't anything.
+priv fn add_known(mut report: Report, home: str, known: Known) needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
+    if known.kind == PACKAGE_CACHE { add_cache(mut report, home, known) } else if known.bundle != "" { add_app_cache(mut report, home, known) } else { add_shown(mut report, home, known) }
 }
 
 /// Scans the usual code folders and the known caches in `home`, and as much else as `reach` says. Each code
@@ -29,6 +57,7 @@ pub fn report_on_home(home: str, reach: Reach) -> Report needs { std.sys.Fs, std
     let all = no_projects()
     let searched: Vec<str> = []
     for entry in top.entries {
+        if !wants_projects(reach.only, reach.excluded) { break }
         if !is_usual(entry.name) && !(reach.deep && is_open(entry.name)) { continue }
         let folder = std.path.join(home, entry.name)
         if entry.kind == .Symlink { all.protected.push(ProtectedFolder { path: folder.clone(), reason: FOLLOWS_NO_LINK }) }
@@ -49,10 +78,8 @@ pub fn report_on_home(home: str, reach: Reach) -> Report needs { std.sys.Fs, std
     std.sort.sort_by_key(mut searched) { name => name.clone() }
     let report = report_from(home, searched, all)
     report.deep = reach.deep
-    add_caches(mut report, home, reach.everything)
-    add_app_caches(mut report, home, .None)
-    if reach.everything { add_known_places(mut report, home) }
-    if reach.everything && reach.deep { add_installers(mut report, home) }
+    for known in known_places(reach) { add_known(mut report, home, known) }
+    if reach.everything && reach.deep && is_wanted(INSTALLERS, "you", reach.only, reach.excluded) { add_installers(mut report, home) }
     settle_report(mut report)
     report
 }

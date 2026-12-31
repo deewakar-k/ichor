@@ -52,15 +52,20 @@ priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
         for f in report.protected { out.push("  ${padded(report.shown(f.path), column)}  ${paint(s, .Dim, f.reason)}\n") }
         out.push("\n")
     }
+    let notes = ""
     let everything = searched_everything(report)
-    let places = if everything { std.text.escape_term_hazards(report.root) } else { std.text.join([report.shown(name) for name in report.searched], ", ") }
-    out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
-    if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
+    // With a filter that leaves out all projects, no code folder was searched.
+    if everything || wants_projects(report.only, report.excluded) {
+        let places = if everything { std.text.escape_term_hazards(report.root) } else { std.text.join([report.shown(name) for name in report.searched], ", ") }
+        notes.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
+        if !everything || report.items.is_empty() { notes.push("${label("elsewhere", s)} ichor scan <folder>\n") }
+    }
     let left = only(report, true)
-    if !left.items.is_empty() { push_left_alone(mut out, left, s) }
+    if !left.items.is_empty() { push_left_alone(mut notes, left, s) }
     let deeper = found_deeper(report)
-    if report.deep && !deeper.items.is_empty() { out.push("${label("found by looking further", s)} ${human_size(deeper.measured_bytes)} in ${counted(deeper.items.len(), "item")}\n") }
-    out.push("\n${totals(report, s, took_ms, !report.complete)}\n")
+    if report.deep && !deeper.items.is_empty() { notes.push("${label("found by looking further", s)} ${human_size(deeper.measured_bytes)} in ${counted(deeper.items.len(), "item")}\n") }
+    if notes != "" { out.push("$notes\n") }
+    out.push("${totals(report, s, took_ms, !report.complete)}\n")
 }
 
 priv fn push_left_alone(mut out: str, left: Report, s: Style) {
