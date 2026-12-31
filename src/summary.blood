@@ -1,14 +1,14 @@
-/// The list a scan prints: size, name and age in columns, then the totals. Pure text.
+/// The list a scan prints: how much each kind of storage takes, then the totals. Pure text.
 namespace ichor
 
 /// A name wider than this doesn't widen the column, so one long name can't push every age away.
 const NAME_COLUMN_MAX: u64 = 40
 
 /// `report` for a person to read, after a scan that took `took_ms`. Names are never cut short.
-pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64) -> str {
+pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
     let out = ""
-    if !report.projects.is_empty() {
-        push_rows(mut out, report, s, now)
+    if !report.items.is_empty() {
+        push_groups(mut out, report, s)
         out.push("\n")
     }
     if !report.protected.is_empty() {
@@ -20,22 +20,19 @@ pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp, took_ms
     let everything = report.searched_everything()
     let places = if everything { std.text.escape_term_hazards(report.root) } else { std.text.join([report.shown(name) for name in report.searched], ", ") }
     out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
-    if !everything || report.projects.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
-    let built: u64 = 0
-    for p in report.projects { for i in p.items { if i.kind == NEXT_OUTPUT { built += i.bytes } } }
-    if built > 0 { out.push("${label("includes", s)} ${human_size(built)} of next.js output\n") }
+    if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
     out.push("\n${report.totals(s, took_ms)}\n")
     out
 }
 
-/// The closing line: how much was found, in how many projects, and how long looking took.
+/// The closing line: how much was found, in how many items, and how long looking took.
 priv fn Report.totals(report: Report, s: Style, took_ms: u64) -> str {
     let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
     let tenths = (took_ms + 50) / 100
     let took = paint(s, .Dim, if tenths == 0 { "<0.1s" } else { "${tenths / 10}.${tenths % 10}s" })
-    if report.projects.is_empty() { return "${if report.complete { "nothing found" } else { "nothing found in what could be read" }}$dot$took" }
+    if report.items.is_empty() { return "${if report.complete { "nothing found" } else { "nothing found in what could be read" }}$dot$took" }
     let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
-    "$least${paint(s, .Key, human_size(report.measured_bytes))} found$dot${counted(report.projects.len(), "project")}$dot$took"
+    "$least${paint(s, .Key, human_size(report.measured_bytes))} found$dot${counted(report.items.len(), "item")}$dot$took"
 }
 
 /// `path` as a person should read it: from the home folder when no folder was named, and safe to print.
@@ -47,15 +44,45 @@ pub fn Report.shown(report: Report, path: str) -> str {
 /// Whether the whole of `root` was searched, not just the usual folders in it.
 priv fn Report.searched_everything(report: Report) -> bool { report.searched.len() == 1 && report.searched[0] == "." }
 
-priv fn push_rows(mut out: str, report: Report, s: Style, now: std.time.Timestamp) {
-    let column = name_column([report.shown(p.path) for p in report.projects])
+/// One line of the list: everything of one kind.
+priv struct Group {
+    kind: str,
+    bytes: u64,
+    count: u64,
+    complete: bool,
+}
+
+/// The items by kind, largest kind first. Every item is in exactly one group, so the sizes add up.
+priv fn groups_in(report: Report) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    for item in report.items {
+        let at = groups.len()
+        for i in 0..groups.len() { if groups[i].kind == item.kind { at = i } }
+        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0, count: 0, complete: true }) }
+        groups[at].bytes += item.bytes
+        groups[at].count += 1
+        groups[at].complete = groups[at].complete && item.complete
+    }
+    groups.sort_by { a, b => b.bytes.cmp(a.bytes).then(a.kind.cmp(b.kind)) }
+    groups
+}
+
+/// What a person calls this kind of storage.
+priv fn kind_name(kind: str) -> str {
+    if kind == DEPENDENCIES { return "project dependencies" }
+    if kind == NEXT_OUTPUT { return "next.js output" }
+    std.text.escape_term_hazards(kind)
+}
+
+priv fn push_groups(mut out: str, report: Report, s: Style) {
+    let groups = groups_in(report)
+    let column = name_column([kind_name(g.kind) for g in groups])
     let widest: u64 = 0
-    for p in report.projects { widest = std.num.max(widest, human_size(p.bytes()).len()) }
-    for p in report.projects {
-        let size = human_size(p.bytes())
-        let age = paint(s, if p.recent(now) { .Warn } else { .Dim }, p.age(now))
-        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(report.shown(p.path), column)}  $age")
-        if !p.complete() { out.push("  ${paint(s, .Warn, "incomplete")}") }
+    for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
+    for g in groups {
+        let size = human_size(g.bytes)
+        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(kind_name(g.kind), column)}  ${paint(s, .Dim, counted(g.count, "project"))}")
+        if !g.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }
 }

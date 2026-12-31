@@ -7,14 +7,14 @@ test "a complete scan as JSON" {
         add_project("/code/shop", 500)?
         std.sys.Fs.make_dir_all("/code/photos/node_modules")?
 
-        assert report_on("/code/")?.to_json_line() == "{\"schema_version\":1,\"root\":\"/code\",\"searched\":[\".\"],\"complete\":true,\"measured_bytes\":590,\"projects\":[{\"path\":\"shop\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"items\":[{\"path\":\"shop/node_modules\",\"kind\":\"dependencies\",\"bytes\":500,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"shop/package.json\",\"shop/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"shop\",\"strays\":[{\"path\":\"shop/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true}]},{\"path\":\"clients/chat\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"items\":[{\"path\":\"clients/chat/node_modules\",\"kind\":\"dependencies\",\"bytes\":90,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"clients/chat/package.json\",\"clients/chat/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"clients/chat\",\"strays\":[{\"path\":\"clients/chat/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true}]}],\"protected\":[{\"path\":\"photos/node_modules\",\"reason\":\"no package.json beside it\"}],\"issues\":[]}"
+        assert report_on("/code/")?.to_json_line() == "{\"schema_version\":2,\"root\":\"/code\",\"searched\":[\".\"],\"complete\":true,\"measured_bytes\":590,\"items\":[{\"kind\":\"dependencies\",\"path\":\"shop/node_modules\",\"owner\":\"shop\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"bytes\":500,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"shop/package.json\",\"shop/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"shop\",\"strays\":[{\"path\":\"shop/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true},{\"kind\":\"dependencies\",\"path\":\"clients/chat/node_modules\",\"owner\":\"clients/chat\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"bytes\":90,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"clients/chat/package.json\",\"clients/chat/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"clients/chat\",\"strays\":[{\"path\":\"clients/chat/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true}],\"protected\":[{\"path\":\"photos/node_modules\",\"reason\":\"no package.json beside it\"}],\"issues\":[]}"
     }
 }
 
 test "an empty folder is complete, with empty lists" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/code")?
-        assert report_on("/code")?.to_json_line() == "{\"schema_version\":1,\"root\":\"/code\",\"searched\":[\".\"],\"complete\":true,\"measured_bytes\":0,\"projects\":[],\"protected\":[],\"issues\":[]}"
+        assert report_on("/code")?.to_json_line() == "{\"schema_version\":2,\"root\":\"/code\",\"searched\":[\".\"],\"complete\":true,\"measured_bytes\":0,\"items\":[],\"protected\":[],\"issues\":[]}"
     }
 }
 
@@ -37,8 +37,8 @@ test "an incomplete scan says so at the top, on the item, and in issues" {
             let r = std.json.decode<Report>(report_on("/code")?.to_json_line())?
             assert !r.complete
             assert r.measured_bytes == 15
-            assert !r.projects[0].items[0].complete
-            assert r.projects[1].items[0].complete
+            assert !r.items[0].complete
+            assert r.items[1].complete
             assert std.text.join(["${i.path}=${i.reason}" for i in r.issues], ", ") == "app/node_modules/locked=permission denied, locked=permission denied"
         }
     }
@@ -55,12 +55,12 @@ test "a hostile name survives exactly, yet nothing dangerous is printed" {
 
         assert std.text.escape_term_hazards(text) == text
         assert text.contains("é🩸")
-        assert std.json.decode<Report>(text)?.projects[0].path == name
+        assert std.json.decode<Report>(text)?.items[0].owner == name
     }
 }
 
 priv fn first_item() -> ReportItem needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    report_on("/code")?.projects[0].items[0].clone()
+    report_on("/code")?.items[0].clone()
 }
 
 test "the way to get dependencies back follows the lockfile" {
@@ -85,7 +85,7 @@ test "the way to get dependencies back follows the lockfile" {
 test "an app in a workspace is restored from the top of the workspace" {
     provide { std.sys.MemFs } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
-        let item = report_on("/code")?.projects[1].items[0].clone()
+        let item = report_on("/code")?.items[1].clone()
         assert item.path == "shop/packages/admin/node_modules"
         assert item.restore_command == "yarn install" && item.restore_folder == "shop"
         assert std.text.join(item.evidence, " ") == "shop/packages/admin/package.json shop/package.json shop/yarn.lock"

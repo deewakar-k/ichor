@@ -14,7 +14,7 @@ const USES_NEXT: str = "{\"dependencies\":{\"next\":\"16.0.0\"}}"
 
 priv fn items_of(r: Report) -> str {
     let all: Vec<str> = []
-    for p in r.projects { for i in p.items { all.push("${i.path} ${i.kind} ${i.bytes}") } }
+    for i in r.items { all.push("${i.path} ${i.kind} ${i.bytes}") }
     std.text.join(all, ", ")
 }
 
@@ -24,13 +24,13 @@ test "a project shows its dependencies and its build output, and ranks by both" 
         add_project("/code/shop", 300)?
         make_build("shop", USES_NEXT, "build-manifest.json", 400)?
         let r = report_on("/code")?
-        assert items_of(r) == "shop/node_modules dependencies 300, shop/.next next_output 400, big/node_modules dependencies 500"
-        assert r.measured_bytes == 1_200 && r.projects[0].bytes() == 700
-        let build = r.projects[0].items[1].clone()
+        assert items_of(r) == "big/node_modules dependencies 500, shop/.next next_output 400, shop/node_modules dependencies 300"
+        assert r.measured_bytes == 1_200 && r.projects()[0].bytes() == 700
+        let build = r.items[1].clone()
         assert std.text.join(build.evidence, " ") == "shop/package.json shop/.next/build-manifest.json"
         // Nobody has looked for the person's own files in there yet.
         assert !build.contents_checked && build.restore_command == ""
-        assert r.summary(plain(), today(), 0).ends_with("\nincludes: 400 bytes of next.js output\n\n1.2 KB found · 2 projects · <0.1s\n")
+        assert r.summary(plain(), 0).starts_with("  800 bytes  project dependencies  2 projects\n  400 bytes  next.js output        1 project\n")
     }
 }
 
@@ -41,7 +41,7 @@ test "build output counts without dependencies, from a build or from dev" {
             make_build("app", manifest, marker, 40)?
             let r = report_on("/code")?
             assert items_of(r) == "app/.next next_output 40" && r.protected.is_empty()
-            assert r.projects[0].items[0].evidence[1] == "app/.next/$marker"
+            assert r.items[0].evidence[1] == "app/.next/$marker"
         }
     }
 }
@@ -58,7 +58,7 @@ test "a lookalike is protected, says why, and isn't counted" {
         provide { std.sys.MemFs } {
             make_build("app", manifest, marker, 40)?
             let r = report_on("/code")?
-            assert r.projects.is_empty() && r.measured_bytes == 0 && r.protected.len() == 1
+            assert r.items.is_empty() && r.measured_bytes == 0 && r.protected.len() == 1
             assert r.protected[0].path == "app/.next" && r.protected[0].reason == why
         }
     }
@@ -68,13 +68,13 @@ test "a marker that isn't a file proves nothing, and a linked .next isn't follow
     provide { std.sys.MemFs } {
         make_build("app", USES_NEXT, "", 40)?
         std.sys.Fs.make_dir_all("/code/app/.next/build-manifest.json")?
-        assert report_on("/code")?.projects.is_empty()
+        assert report_on("/code")?.items.is_empty()
     }
     provide { std.sys.MemFs } {
         make_build("app", USES_NEXT, "build-manifest.json", 40)?
         std.sys.Fs.rename("/code/app/.next", "/outside")?
         std.sys.Fs.symlink("/outside", "/code/app/.next")?
-        assert report_on("/code")?.projects.is_empty()
+        assert report_on("/code")?.items.is_empty()
     }
 }
 
@@ -82,7 +82,7 @@ test "projects copied into build output aren't listed on their own" {
     provide { std.sys.MemFs } {
         make_build("app", USES_NEXT, "build-manifest.json", 40)?
         add_project("/code/app/.next/standalone", 100)?
-        assert items_of(report_on("/code")?).starts_with("app/.next next_output ") && report_on("/code")?.projects.len() == 1
+        assert items_of(report_on("/code")?).starts_with("app/.next next_output ") && report_on("/code")?.items.len() == 1
     }
 }
 
@@ -94,7 +94,7 @@ test "build output that can't be read in full is incomplete, and a fresh build m
         std.sys.Fs.make_dir_all("/code/app/.next/locked")?
         provide { LockedInReport } {
             let r = report_on("/code")?
-            assert !r.complete && !r.projects[0].items[0].complete && r.issues[0].path == "app/.next/locked"
+            assert !r.complete && !r.items[0].complete && r.issues[0].path == "app/.next/locked"
         }
     }
 }

@@ -62,7 +62,7 @@ test "a scan reports and judges the real location, however the path was written"
         for written in ["$real", "$real/", "$real/app/..", "${work.path()}/link/.", "${work.path()}/link/app/.."] {
             let r = report_on(written)?
             assert r.root == real
-            assert r.projects.len() == 1 && r.projects[0].path == "app" && r.projects[0].items[0].path == "app/node_modules"
+            assert r.items.len() == 1 && r.items[0].owner == "app" && r.items[0].path == "app/node_modules"
         }
         // A plain link is still refused, so nobody scans somewhere else by accident.
         for written in ["${work.path()}/link", "${work.path()}/link/"] {

@@ -6,7 +6,7 @@ const UNCHECKED: str = "ichor couldn't check everything inside for files of your
 /// A complete, old, fully checked project: the only kind that may ever be ready.
 priv fn checked_project() -> ProjectDetail {
     let item = ReportItem {
-        path: "old/node_modules", kind: "dependencies", bytes: 5_200_000, complete: true,
+        kind: "dependencies", path: "old/node_modules", owner: "old", last_changed: .Some("2026-08-05T12:00:00Z"), bytes: 5_200_000, complete: true,
         contents: Contents { files: 1_204, folders: 310, links: 12 },
         evidence: ["old/package.json", "old/yarn.lock"], restore_command: "yarn install", restore_folder: "old", strays: [], contents_checked: true,
     }

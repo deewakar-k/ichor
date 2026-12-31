@@ -102,7 +102,7 @@ priv fn scan(named: Option<str>, json: bool) -> u8 needs { std.sys.Clock, std.sy
         }
         ichor.report_on_usual_folders(home)?
     }
-    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(style(), std.sys.Clock.wall(), (std.sys.Clock.now() - started) / 1_000_000) })?
+    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(style(), (std.sys.Clock.now() - started) / 1_000_000) })?
     if report.complete { return 0 }
     let count = report.issues.len()
     std.sys.Stdio.eprintln("$count ${if count == 1 { "item" } else { "items" }} couldn't be read. totals cover only what was checked.")

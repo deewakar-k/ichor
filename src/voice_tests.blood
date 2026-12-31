@@ -11,18 +11,18 @@ priv fn has_capital(text: str) -> bool {
 test "everything ichor says is lowercase" {
     let pages: Vec<str> = []
     let empty = sample()
-    empty.projects = []
-    pages.push(empty.summary(plain(), today(), 0))
+    empty.items = []
+    pages.push(empty.summary(plain(), 0))
     empty.searched = []
-    pages.push(empty.summary(plain(), today(), 0))
+    pages.push(empty.summary(plain(), 0))
     empty.searched = ["code"]
-    pages.push(empty.summary(plain(), today(), 0))
+    pages.push(empty.summary(plain(), 0))
 
     let r = sample()
     r.complete = false
-    r.projects[1].items[0].complete = false
-    r.projects[1].last_changed = .None
-    pages.push(r.summary(plain(), today(), 0))
+    r.items[1].complete = false
+    r.items[1].last_changed = .None
+    pages.push(r.summary(plain(), 0))
 
     let d = checked_project()
     pages.push(plan_at_home(d).body(plain()))
@@ -49,10 +49,10 @@ test "reasons found while scanning are lowercase too" {
         std.sys.Fs.make_dir_all("/code/photos/node_modules")?
         provide { LockedInReport } {
             let r = report_on("/code")?
-            assert r.issues.len() == 2 && r.protected.len() == 1 && r.projects[0].items[0].strays.len() == 4
+            assert r.issues.len() == 2 && r.protected.len() == 1 && r.items[0].strays.len() == 4
             for f in r.issues { assert !has_capital(f.reason) }
             for f in r.protected { assert !has_capital(f.reason) }
-            for f in r.projects[0].items[0].strays { assert !has_capital(f.reason) }
+            for f in r.items[0].strays { assert !has_capital(f.reason) }
         }
     }
 }

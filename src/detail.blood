@@ -1,4 +1,4 @@
-/// One project picked out of a report, to plan its cleaning.
+/// One project picked out of a report, to plan its cleaning. Only `clean <project>` needs this.
 namespace ichor
 
 pub struct ProjectDetail {
@@ -11,11 +11,62 @@ pub struct ProjectDetail {
     pub issues: Vec<Finding>,
 }
 
+/// Every item of one project.
+pub struct ReportProject {
+    pub path: str,
+    pub last_changed: Option<str>,
+    pub items: Vec<ReportItem>,
+}
+
+/// The items of each project together, largest project first.
+pub fn Report.projects(report: Report) -> Vec<ReportProject> {
+    let found: Vec<ReportProject> = []
+    for item in report.items {
+        let known = false
+        for i in 0..found.len() {
+            if found[i].path == item.owner {
+                found[i].items.push(item.clone())
+                known = true
+            }
+        }
+        if !known { found.push(ReportProject { path: item.owner.clone(), last_changed: item.last_changed.clone(), items: [item.clone()] }) }
+    }
+    found.sort_by { a, b => b.bytes().cmp(a.bytes()).then(a.path.cmp(b.path)) }
+    found
+}
+
+/// Everything measured in the project.
+pub fn ReportProject.bytes(project: ReportProject) -> u64 {
+    let total: u64 = 0
+    for item in project.items { total += item.bytes }
+    total
+}
+
+/// How long ago the project last changed, in words.
+pub fn ReportProject.age(project: ReportProject, now: std.time.Timestamp) -> str {
+    if project.changed() is .Some(then) { ago(then, now) } else { "unknown" }
+}
+
+/// Whether the project changed in the last week. Such a project is probably in use.
+pub fn ReportProject.recent(project: ReportProject, now: std.time.Timestamp) -> bool {
+    if project.changed() is .Some(then) { now.ns / HOUR_NS - then.ns / HOUR_NS < 7 * 24 } else { false }
+}
+
+priv fn ReportProject.changed(project: ReportProject) -> Option<std.time.Timestamp> {
+    if project.last_changed is .Some(text) { (try std.time.parse_rfc3339(text)).ok() } else { .None }
+}
+
+/// Whether every part of the project could be read.
+pub fn ReportProject.complete(project: ReportProject) -> bool {
+    for item in project.items { if !item.complete { return false } }
+    true
+}
+
 /// The project at `path`, written the way the list shows it. Only an exact match counts.
 pub fn Report.project(report: Report, path: str) -> Option<ProjectDetail> {
     let typed = without_trailing_slashes(path)
     let wanted = if typed.starts_with("./") { typed[2..typed.len()].clone() } else { typed }
-    for project in report.projects {
+    for project in report.projects() {
         if project.path != wanted { continue }
         return .Some(ProjectDetail {
             schema_version: report.schema_version,
@@ -38,5 +89,5 @@ priv fn ReportProject.holds(project: ReportProject, path: str) -> bool {
 pub fn Report.similar(report: Report, path: str) -> Vec<str> {
     if path == "" { return [] }
     let wanted = std.text.ascii_lower_str(path)
-    [p.path.clone() for p in report.projects if std.text.ascii_lower_str(p.path).contains(wanted)]
+    [p.path.clone() for p in report.projects() if std.text.ascii_lower_str(p.path).contains(wanted)]
 }
