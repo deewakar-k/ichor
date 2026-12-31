@@ -3,7 +3,7 @@ namespace ichor
 
 priv fn sample() -> Report {
     Report {
-        schema_version: 2, root: "/code", searched: ["."], deep: false, complete: true, measured_bytes: 6_200_000,
+        schema_version: 2, root: "/code", searched: ["."], deep: false, only: [], excluded: [], complete: true, measured_bytes: 6_200_000,
         items: [sample_item("old-storefront", "dependencies", 5_200_000), sample_item("clients/chat", "dependencies", 1_000_000)],
         protected: [Finding { path: "photos/node_modules", reason: "no package.json beside it" }],
         issues: [],

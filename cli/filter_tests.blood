@@ -1,0 +1,73 @@
+/// `--only` and `--exclude` narrow a scan or a clean. They can only ever take things out.
+namespace ichor.cli
+
+priv fn add_varied_home() needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    add_next_app()?
+    add_npm_cache("/Users/me")?
+    add_bun_cache("/Users/me")?
+    add_tool_cache("/Users/me", "Library/Caches/go-build")?
+}
+
+/// What `flags` leave of the clean, as the owners or kinds in the batch.
+priv fn left_by(flags: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+    let _ = say("scan --json $flags", "")?
+    let r = std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?
+    let names = [(if i.kind == "package_cache" { i.owner } else { i.kind }).clone() for i in r.items]
+    std.sort.sort_by_key(mut names) { n => n.clone() }
+    std.text.join(names, " ")
+}
+
+test "each filter keeps exactly what it names, and an exclusion always wins" {
+    let cases: Vec<(str, str)> = [
+        ("", "bun dependencies dependencies go next_output npm"), ("--only npm", "npm"), ("--only npm,bun", "bun npm"), ("--only npm --only bun", "bun npm"),
+        ("--only caches", "bun go npm"), ("--only caches --exclude bun", "go npm"), ("--exclude bun", "dependencies dependencies go next_output npm"),
+        ("--only node_modules", "dependencies dependencies"), ("--only next", "next_output"), ("--exclude caches,next", "dependencies dependencies"),
+        ("--only npm --exclude npm", ""), ("--only npm --exclude caches", ""), ("--only uv", ""),
+    ]
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_varied_home()?
+        for (flags, want) in cases { assert left_by(flags)? == want }
+    }
+}
+
+test "clean takes only what the filter leaves, and the next step repeats the filter" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_varied_home()?
+        assert say("scan --only npm", "")? == (0, "12 bytes can be cleaned\n\n  12 bytes  package caches\n\nrun ichor clean --only npm\n")
+        assert say("scan --deep --exclude bun,go --only caches", "")?.1.contains("\nrun ichor clean --deep --only caches --exclude bun,go\n")
+        let (status, out) = say("clean --only npm", "y\n")?
+        assert status == 0 && out.split("[y/N]").len() == 2 && out.contains("12 bytes moved to the trash")
+        assert !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists(BUN)? && std.sys.Fs.exists(APP)? && std.sys.Fs.exists(BUILD)?
+        assert say("clean --only npm", "y\n")? == (0, "nothing found\n\nlook further: ichor scan --deep\n")
+        let _ = say("scan --json --only npm --exclude go", "")?
+        let r = std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert r.only == ["npm"] && r.excluded == ["go"]
+        let _ = say("scan --json --only bun", "")?
+        assert std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?.measured_bytes == 30
+        // A project that happens to be called npm isn't npm's cache.
+        add_app("/Users/me/code/npm")?
+        assert say("scan /Users/me/code --only npm", "")?.1.starts_with("nothing found\n")
+    }
+}
+
+test "an unknown name, or none at all, stops everything" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_varied_home()?
+        for bad in ["clean --only nmp", "clean --exclude bnu", "clean --only npm,", "clean --only npm,nmp", "scan --only NPM", "clean --only npm --exclude x"] {
+            let (status, out) = say(bad, "y\n")?
+            assert status == 2 && out.starts_with("ichor doesn't know ") && out.contains("\nit knows: npm, bun, yarn, uv, pip, cargo, go, pnpm, caches, node_modules, next, apps, logs, xcode, ai\n")
+        }
+        for bad in ["clean --only", "scan --exclude", "clean --only --deep", "undo --only npm", "--help --only npm"] { assert say(bad, "y\n")? == (2, "that isn't something ichor understands. try: ichor --help\n") }
+        assert !say("clean --only \u{1b}[2J", "y\n")?.1.contains("\u{1b}")
+        assert std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists(APP)?
+    }
+}
+
+test "filters work on what is only shown, too" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        add_samples("/Users/me")?
+        assert left_by("--only ai")? == "ai_models ai_sessions" && left_by("--only apps,logs")? == "app_cache app_cache logs" && left_by("--only xcode")? == "xcode xcode"
+        assert say("scan --only ai", "")? == (0, "nothing to clean\n\n40 bytes left alone. see why: ichor scan --verbose\n")
+    }
+}

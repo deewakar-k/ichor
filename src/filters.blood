@@ -1,0 +1,45 @@
+/// Narrows a report to what the person named. Filters only ever take things out of it.
+namespace ichor
+
+/// Every name `--only` and `--exclude` accept: tools by their own name, then groups and kinds.
+pub const FILTERS: [str; 15] = ["npm", "bun", "yarn", "uv", "pip", "cargo", "go", "pnpm", "caches", "node_modules", "next", "apps", "logs", "xcode", "ai"]
+
+/// The first of `names` that isn't a filter.
+pub fn unknown_filter(names: Vec<str>) -> Option<str> {
+    for name in names { if !FILTERS.to_vec().contains(name) { return .Some(name.clone()) } }
+    .None
+}
+
+/// Whether `names` ask for storage that is only measured on request, because clean never takes it.
+pub fn asks_for_shown(names: Vec<str>) -> bool {
+    for name in ["apps", "logs", "xcode", "ai"] { if names.contains(name) { return true } }
+    false
+}
+
+priv fn fits_filter(item: ReportItem, name: str) -> bool {
+    match name {
+        "caches" => item.kind == PACKAGE_CACHE,
+        "node_modules" => item.kind == DEPENDENCIES,
+        "next" => item.kind == NEXT_OUTPUT,
+        "apps" => item.kind == APP_CACHE,
+        "logs" => item.kind == LOGS,
+        "xcode" => item.kind == XCODE,
+        "ai" => item.kind == AI_SESSIONS || item.kind == AI_MODELS,
+        _ => item.kind == PACKAGE_CACHE && item.owner == name,
+    }
+}
+
+/// Keeps what `only` names, or everything when it is empty, and then drops what `excluded` names.
+pub fn Report.narrow(mut report: Report, only: Vec<str>, excluded: Vec<str>) {
+    let kept: Vec<ReportItem> = []
+    for item in report.items {
+        let wanted = only.is_empty()
+        for name in only { if fits_filter(item, name) { wanted = true } }
+        for name in excluded { if fits_filter(item, name) { wanted = false } }
+        if wanted { kept.push(item.clone()) }
+    }
+    report.items = kept
+    report.only = only.clone()
+    report.excluded = excluded.clone()
+    settle_report(mut report)
+}

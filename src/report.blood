@@ -19,6 +19,9 @@ pub struct Report {
     pub searched: Vec<str>,
     /// Whether the rest of the home folder was searched too, not just the usual code folders.
     pub deep: bool,
+    /// The filters that were used. Empty means none.
+    pub only: Vec<str>,
+    pub excluded: Vec<str>,
     /// False when anything below `root` could not be read. `issues` says what.
     pub complete: bool,
     pub measured_bytes: u64,
@@ -98,6 +101,8 @@ priv fn report_from(root: str, searched: Vec<str>, scan: ProjectScan) -> Report 
         root: root.clone(),
         searched: searched.clone(),
         deep: false,
+        only: [],
+        excluded: [],
         complete: true,
         measured_bytes: 0,
         items,
