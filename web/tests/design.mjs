@@ -51,6 +51,15 @@ try {
       const icon = await page.request.get(new URL(await links.getAttribute("href"), url).href);
       assert.equal(icon.headers()["content-type"], "image/png");
     }
+    // A shared link shows the lit name.
+    const meta = (name) => page.locator(`meta[property="${name}"], meta[name="${name}"]`).getAttribute("content");
+    const card = await page.request.get(new URL(new URL(await meta("og:image")).pathname, url).href);
+    assert.equal(card.headers()["content-type"], "image/png");
+    assert.deepEqual([await meta("og:image:width"), await meta("og:image:height"), await meta("twitter:card")],
+      ["1200", "630", "summary_large_image"]);
+    assert.equal(await meta("og:title"), "ichor");
+    assert.equal(await meta("og:description"), "Make room on your Mac from Terminal.");
+    assert.ok(await meta("og:image:alt"));
     // The drop lights the name: red beside it, the normal color at the far end.
     const name = await page.locator(".site-title h1").evaluate(el => {
       const style = getComputedStyle(el);
