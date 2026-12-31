@@ -1,0 +1,35 @@
+#!/bin/zsh
+# Makes the file people download, and its checksum, in build/. Publishes nothing.
+set -euo pipefail
+cd "${0:A:h}/.."
+stop() { print -u2 "stopped: $1"; exit 1 }
+
+[[ -z "$(git status --porcelain)" ]] || stop "there are changes that aren't committed"
+version=$(sed -n 's/.*version: "\(.*\)".*/\1/p' cli/package.blood)
+blood check && blood lint
+blood test > /dev/null || stop "a test fails. see which: blood test"
+
+name=ichor-v$version-macos-arm64
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/$name/licenses" "$work/$name/skills/ichor" build
+blood build ichor.cli.main -o "$work/$name/ichor"
+[[ "$("$work/$name/ichor" --version)" == "ichor $version" ]] || stop "the program and cli/package.blood name different versions"
+[[ "$(lipo -archs "$work/$name/ichor")" == arm64 ]] || stop "this isn't a program for apple silicon"
+if strings -a "$work/$name/ichor" | grep -qF "$HOME"; then stop "a path from this mac is inside the program"; fi
+
+cp LICENSE "$work/$name/"
+cp skills/ichor/SKILL.md "$work/$name/skills/ichor/"
+# Parts of Blood end up inside every program it builds, so its licenses come along.
+blood_home=${$(whence -p blood):A:h}
+cp "$blood_home/LICENSE" "$work/$name/licenses/blood.txt"
+cp "$blood_home/THIRD-PARTY-NOTICES.md" "$work/$name/licenses/blood-third-party.md"
+cp "$blood_home/UNICODE-LICENSE.txt" "$work/$name/licenses/unicode.txt"
+
+# The same commit always gives the same file: one date, no owner, nothing macOS adds on its own.
+chmod -R u=rwX,go=rX "$work/$name"
+find "$work/$name" -exec touch -t "$(TZ=UTC git log -1 --format=%cd --date=format-local:%Y%m%d%H%M.%S)" {} +
+(cd "$work" && find "$name" | LC_ALL=C sort | COPYFILE_DISABLE=1 tar --no-xattrs --no-recursion --format ustar --uid 0 --gid 0 --uname root --gname wheel -cf - -T - | gzip -n9 > "$name.tar.gz")
+mv "$work/$name.tar.gz" build/
+(cd build && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" && cat "$name.tar.gz.sha256")
+print "build/$name.tar.gz, from commit $(git rev-parse --short HEAD)"

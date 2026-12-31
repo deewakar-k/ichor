@@ -1,0 +1,39 @@
+#!/bin/zsh
+# Installs a packed ichor the way a stranger would, and uses it on a made-up home. Moves nothing.
+# usage: release/try build/ichor-v0.1.0-macos-arm64.tar.gz
+set -euo pipefail
+archive=${1:A}
+repo=${0:A:h}/..
+stop() { print -u2 "failed: $1"; exit 1 }
+
+(cd "${archive:h}" && shasum -a 256 -c "${archive:t}.sha256" > /dev/null 2>&1) || stop "the checksum doesn't match"
+work=$(mktemp -d)
+work=${work:A}
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/downloads" "$work/bin"
+tar -xzf "$archive" -C "$work/downloads"
+folder=$work/downloads/${${archive:t}%.tar.gz}
+for file in ichor LICENSE licenses/blood.txt licenses/blood-third-party.md licenses/unicode.txt skills/ichor/SKILL.md; do
+  [[ -f "$folder/$file" ]] || stop "$file is missing"
+done
+[[ "$(find "$folder" -type f | wc -l)" -eq 6 ]] || stop "there is something in it that doesn't belong"
+cp "$folder/ichor" "$work/bin/"
+
+# Nothing from this Mac's setup: no settings, no Blood, no repository. macOS itself refuses both.
+ichor() {
+  (cd / && env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" sandbox-exec -p "(version 1)(allow default)(deny file-read* (subpath \"$HOME/.blood\") (subpath \"${repo:A}\"))" ichor "$@")
+}
+app=$work/home/code/old-app
+mkdir -p "$app/node_modules/react"
+print -n '{}' > "$app/package.json"
+print -n '{"packages":{"node_modules/react":{}}}' > "$app/package-lock.json"
+print -n '{}' > "$app/node_modules/react/package.json"
+find "$work/home" -exec touch -t 202001010000 {} +
+
+[[ "$(ichor --version)" == "ichor "* ]] || stop "it doesn't start"
+[[ "$(ichor --help)" == *"put it back"* ]] || stop "the help is missing"
+[[ "$(ichor scan)" == "2 bytes can be cleaned"* ]] || stop "the scan is wrong"
+ichor scan --json | plutil -convert json -o /dev/null - || stop "the json can't be read"
+if ichor clean < /dev/null > /dev/null 2>&1; then stop "clean ran without a person"; fi
+[[ -f "$app/node_modules/react/package.json" ]] || stop "something was moved"
+print "works: ${archive:t}"
