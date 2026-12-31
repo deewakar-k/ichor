@@ -11,8 +11,11 @@ const NEXT_OUTPUT: str = "next_output"
 @derive(std.Json)
 pub struct Report {
     pub schema_version: u64,
-    /// The real location of the scanned folder. Every other path is relative to it.
+    /// The real location of the scanned folder, or of the home folder when none was named. Every other
+    /// path is relative to it.
     pub root: str,
+    /// The folders in `root` that were searched: "." when that is all of it.
+    pub searched: Vec<str>,
     /// False when anything below `root` could not be read. `issues` says what.
     pub complete: bool,
     pub measured_bytes: u64,
@@ -92,7 +95,11 @@ pub fn ReportProject.complete(project: ReportProject) -> bool {
 pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let _ = real_folder(without_trailing_slashes(dir))?
     let root = std.sys.Fs.resolve(dir)?
-    let scan = scan_projects(root)?
+    report_from(root, ["."], scan_projects(root)?)
+}
+
+/// The report on `scan`, which searched only the folders `searched` in `root`.
+priv fn report_from(root: str, searched: Vec<str>, scan: ProjectScan) -> Report {
     let issues = [Finding { path: std.path.relative(root, u.path), reason: u.reason.clone() } for u in scan.unsearched]
     let projects: Vec<ReportProject> = []
     let measured: u64 = 0
@@ -109,7 +116,8 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
     std.sort.sort_by_key(mut issues) { issue => issue.path.clone() }
     Report {
         schema_version: SCHEMA_VERSION,
-        root,
+        root: root.clone(),
+        searched: searched.clone(),
         complete: issues.is_empty(),
         measured_bytes: measured,
         projects,

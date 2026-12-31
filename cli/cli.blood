@@ -7,17 +7,19 @@ const HELP: str = """
 
   ichor   see which projects are eating your disk space
 
-  ichor [folder]                   list projects by size
+  ichor scan [folder]              list projects by size. plain ichor does the same
   ichor show <project> [folder]    where it is, and how to get it back
   ichor plan <project> [folder]    what clean would do, without doing it
   ichor clean <project> [folder]   move its dependencies to the trash, once you say yes
   ichor undo                       put back the last clean
 
-  without a folder, ichor uses the one you're in.
-  name a project the way the list shows it, like clients/chat.
+  without a folder, scan looks in the usual code folders in your home folder, like
+  code, dev and projects. it finds the same things wherever you are.
+  show, plan and clean use the folder you're in. name a project by its path
+  from there, like clients/chat.
 
   for programs and agents
-    --json works with the list, show and plan.
+    --json works with scan, show and plan.
     clean and undo need a person at a terminal. nothing is ever deleted.
     exit codes: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure
 
@@ -26,7 +28,8 @@ const HELP: str = """
 
 /// What the person asked for.
 enum Request {
-    List { folder: str },
+    /// Without a folder, the usual code folders.
+    Scan { folder: Option<str> },
     Show { project: str, folder: str },
     Plan { project: str, folder: str },
     Clean { project: str, folder: str },
@@ -41,17 +44,17 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
     let json = args.contains("--json")
     let request = parse([a.clone() for a in args if a != "--json"])
     let folder = match request {
-        .List { folder } | .Show { folder, .. } | .Plan { folder, .. } | .Clean { folder, .. } => folder.clone(),
-        _ => "",
+        .Scan { folder: .Some(folder) } | .Show { folder, .. } | .Plan { folder, .. } | .Clean { folder, .. } => folder.clone(),
+        _ => "your home folder",
     }
-    let takes_json = request is .List(_) || request is .Show { .. } || request is .Plan { .. }
+    let takes_json = request is .Scan { .. } || request is .Show { .. } || request is .Plan { .. }
     if request is .Wrong || (json && !takes_json) {
         std.sys.Stdio.eprintln("that isn't something ichor understands. try: ichor --help")
         return 2
     }
     try {
         match request {
-            .List { folder } => list(folder, json)?,
+            .Scan { folder } => scan(folder, json)?,
             .Show { project, folder } => show(project, folder, json)?,
             .Plan { project, folder } => plan(project, folder, json)?,
             .Clean { project, folder } => clean(project, folder)?,
@@ -81,7 +84,10 @@ priv fn parse(words: Vec<str>) -> Request {
     if words.len() == 1 && (words[0] == "--help" || words[0] == "-h") { return .Help }
     if words.len() == 1 && words[0] == "--version" { return .Version }
     for word in words { if word.starts_with("-") { return .Wrong } }
-    if words.is_empty() { return .List { folder: "." } }
+    if words.is_empty() { return .Scan { folder: .None } }
+    if words[0] == "scan" {
+        return if words.len() == 1 { .Scan { folder: .None } } else if words.len() == 2 { .Scan { folder: .Some(words[1].clone()) } } else { .Wrong }
+    }
     if words[0] == "undo" { return if words.len() == 1 { .Undo } else { .Wrong } }
     if ["show", "plan", "clean"].to_vec().contains(words[0]) {
         if words.len() < 2 || words.len() > 3 { return .Wrong }
@@ -93,20 +99,28 @@ priv fn parse(words: Vec<str>) -> Request {
             _ => .Clean { project, folder },
         }
     }
-    if words.len() == 1 { .List { folder: words[0].clone() } } else { .Wrong }
+    if words.len() == 1 { .Scan { folder: .Some(words[0].clone()) } } else { .Wrong }
 }
 
 priv fn style() -> ichor.Style needs { std.sys.Env, std.sys.Stdio } { ichor.Style { color: ichor.wants_color(), unicode: ichor.speaks_utf8() } }
 
 priv fn clean_name(text: str) -> str { std.text.escape_term_hazards(text) }
 
-priv fn list(folder: str, json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
-    let report = ichor.report_on(folder)?
-    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(style(), std.sys.Clock.wall()) })?
+priv fn scan(named: Option<str>, json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+    let started = std.sys.Clock.now()
+    let report = if named is .Some(folder) { ichor.report_on(folder)? } else {
+        let home = ichor.home_folder()
+        if home == "" || home == "/" {
+            std.sys.Stdio.eprintln("it isn't clear where your home folder is. name a folder instead: ichor scan <folder>")
+            return 1
+        }
+        ichor.report_on_usual_folders(home)?
+    }
+    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(style(), std.sys.Clock.wall(), (std.sys.Clock.now() - started) / 1_000_000) })?
     if report.complete { return 0 }
     let count = report.issues.len()
     std.sys.Stdio.eprintln("$count ${if count == 1 { "item" } else { "items" }} couldn't be read. totals cover only what was checked.")
-    for issue in report.issues { std.sys.Stdio.eprintln("  ${clean_name(issue.path)}: ${issue.reason}") }
+    for issue in report.issues { std.sys.Stdio.eprintln("  ${report.shown(issue.path)}: ${issue.reason}") }
     3
 }
 

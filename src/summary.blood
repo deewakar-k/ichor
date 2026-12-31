@@ -1,67 +1,67 @@
-/// The quiet list a plain command prints: names, sizes and shares in columns. Pure text.
+/// The list a scan prints: size, name and age in columns, then the totals. Pure text.
 namespace ichor
 
-/// A name wider than this gets a line of its own, so one long name can't push every number away.
+/// A name wider than this doesn't widen the column, so one long name can't push every age away.
 const NAME_COLUMN_MAX: u64 = 40
-/// Columns in every bar. Small enough that a usual line fits in 80 columns.
-const BAR_WIDTH: u64 = 24
 
-/// `report` for a person to read. Names are never cut short.
-pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp) -> str {
-    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Dim, std.text.escape_term_hazards(report.root))}\n\n"
-    if report.projects.is_empty() {
-        out.push("  no dependency or next.js folders found here.\n")
-        out.push("  ${paint(s, .Dim, "try a parent folder containing your projects.")}\n")
-    } else {
+/// `report` for a person to read, after a scan that took `took_ms`. Names are never cut short.
+pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64) -> str {
+    let out = ""
+    if !report.projects.is_empty() {
         push_rows(mut out, report, s, now)
-        let count = report.projects.len()
-        let noun = if count == 1 { "project" } else { "projects" }
-        let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
-        let built: u64 = 0
-        let any_build = false
-        for p in report.projects { for i in p.items { if i.kind == NEXT_OUTPUT {
-            built += i.bytes
-            any_build = true
-        } } }
-        let rest = paint(s, .Dim, "in ${if any_build { "generated" } else { "dependency" }} folders across $count $noun")
-        out.push("\n  $least${paint(s, .Key, human_size(report.measured_bytes))} $rest\n")
-        if any_build { out.push("  ${paint(s, .Dim, "${human_size(report.measured_bytes - built)} dependencies   ${human_size(built)} next.js output")}\n") }
+        out.push("\n")
     }
     if !report.protected.is_empty() {
-        out.push("\n  ${paint(s, .Dim, "not counted")}\n")
-        let column = name_column([std.text.escape_term_hazards(f.path) for f in report.protected])
-        for f in report.protected {
-            push_name(mut out, std.text.escape_term_hazards(f.path), column, .Plain, s)
-            out.push("   ${paint(s, .Dim, f.reason)}\n")
-        }
+        out.push("${label("not counted", s)}\n")
+        let column = name_column([report.shown(f.path) for f in report.protected])
+        for f in report.protected { out.push("  ${padded(report.shown(f.path), column)}  ${paint(s, .Dim, f.reason)}\n") }
+        out.push("\n")
     }
-    out.push("\n")
+    let everything = report.searched_everything()
+    let places = if everything { std.text.escape_term_hazards(report.root) } else { std.text.join([report.shown(name) for name in report.searched], ", ") }
+    out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
+    if !everything || report.projects.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
+    let built: u64 = 0
+    for p in report.projects { for i in p.items { if i.kind == NEXT_OUTPUT { built += i.bytes } } }
+    if built > 0 { out.push("${label("includes", s)} ${human_size(built)} of next.js output\n") }
+    out.push("\n${report.totals(s, took_ms)}\n")
     out
 }
 
+/// The closing line: how much was found, in how many projects, and how long looking took.
+priv fn Report.totals(report: Report, s: Style, took_ms: u64) -> str {
+    let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
+    let tenths = (took_ms + 50) / 100
+    let took = paint(s, .Dim, if tenths == 0 { "<0.1s" } else { "${tenths / 10}.${tenths % 10}s" })
+    if report.projects.is_empty() { return "${if report.complete { "nothing found" } else { "nothing found in what could be read" }}$dot$took" }
+    let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
+    "$least${paint(s, .Key, human_size(report.measured_bytes))} found$dot${counted(report.projects.len(), "project")}$dot$took"
+}
+
+/// `path` as a person should read it: from the home folder when no folder was named, and safe to print.
+pub fn Report.shown(report: Report, path: str) -> str {
+    let name = std.text.escape_term_hazards(path)
+    if report.searched_everything() { name } else { "~/$name" }
+}
+
+/// Whether the whole of `root` was searched, not just the usual folders in it.
+priv fn Report.searched_everything(report: Report) -> bool { report.searched.len() == 1 && report.searched[0] == "." }
+
 priv fn push_rows(mut out: str, report: Report, s: Style, now: std.time.Timestamp) {
-    let column = name_column([std.text.escape_term_hazards(p.path) for p in report.projects])
-    let widest_size: u64 = 0
-    let widest_share: u64 = 0
-    let largest: u64 = 0
+    let column = name_column([report.shown(p.path) for p in report.projects])
+    let widest: u64 = 0
+    for p in report.projects { widest = std.num.max(widest, human_size(p.bytes()).len()) }
     for p in report.projects {
-        largest = std.num.max(largest, p.bytes())
-        widest_size = std.num.max(widest_size, human_size(p.bytes()).len())
-        widest_share = std.num.max(widest_share, percent(p.bytes(), report.measured_bytes).len())
-    }
-    for p in report.projects {
-        push_name(mut out, std.text.escape_term_hazards(p.path), column, .Plain, s)
-        let size = right_aligned(human_size(p.bytes()), widest_size)
-        let share = right_aligned(percent(p.bytes(), report.measured_bytes), widest_share)
-        let bar = s.bar(filled_part(p.bytes(), largest, BAR_WIDTH), BAR_WIDTH)
-        out.push("   ${paint(s, .Strong, size)}   $bar   ${paint(s, .Dim, share)}   ${paint(s, if p.recent(now) { .Warn } else { .Dim }, p.age(now))}")
-        if !p.complete() { out.push("   ${paint(s, .Warn, "incomplete")}") }
+        let size = human_size(p.bytes())
+        let age = paint(s, if p.recent(now) { .Warn } else { .Dim }, p.age(now))
+        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(report.shown(p.path), column)}  $age")
+        if !p.complete() { out.push("  ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }
 }
 
-/// `text` pushed right to end at `width`. For plain text, where one byte is one column.
-priv fn right_aligned(text: str, width: u64) -> str { "${std.text.repeat(" ", width - text.len())}$text" }
+/// `name:`, the way every line outside a table starts.
+priv fn label(name: str, s: Style) -> str { paint(s, .Dim, "$name:") }
 
 /// The width of the widest name that fits in the name column.
 priv fn name_column(names: Vec<str>) -> u64 {
@@ -73,24 +73,8 @@ priv fn name_column(names: Vec<str>) -> u64 {
     column
 }
 
-/// `name` followed by spaces up to `column`, or on its own line when it is wider.
-priv fn push_name(mut out: str, name: str, column: u64, ink: Ink, s: Style) {
+/// `name` followed by spaces up to `column`. A wider one is left as it is.
+priv fn padded(name: str, column: u64) -> str {
     let width = std.text.str_width(name)
-    out.push("  ${paint(s, ink, name)}")
-    out.push(if width > column { "\n  ${std.text.repeat(" ", column)}" } else { std.text.repeat(" ", column - width) })
-}
-
-/// How much of a bar `length` long shows `bytes` next to `largest`. Above zero is at least one.
-priv fn filled_part(bytes: u64, largest: u64, length: u64) -> u64 {
-    if bytes == 0 { return 0 }
-    let share = bytes.to_f64() / largest.to_f64()
-    std.num.clamp((share * length.to_f64() + 0.5).to_u64(), 1, length)
-}
-
-/// A line `length` long, heavy and soft red for the first `filled` columns, thin and dark after.
-/// The two parts differ in shape as well as color. Neither fills its row, so rows never merge.
-priv fn Style.bar(s: Style, filled: u64, length: u64) -> str {
-    let heavy = std.text.repeat(if s.unicode { "━" } else { "=" }, filled)
-    let thin = std.text.repeat(if s.unicode { "─" } else { "-" }, length - filled)
-    "${paint(s, .Bar, heavy)}${paint(s, .Rest, thin)}"
+    if width >= column { name.clone() } else { "$name${std.text.repeat(" ", column - width)}" }
 }

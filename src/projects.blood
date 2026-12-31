@@ -57,7 +57,7 @@ priv struct Change {
     newest: Option<std.time.Timestamp>,
 }
 
-priv fn ProjectScan.skip(mut scan: ProjectScan, path: str, reason: str) {
+priv fn skip(mut scan: ProjectScan, path: str, reason: str) {
     scan.unsearched.push(Unmeasured { path: path.clone(), reason: reason.clone() })
     scan.changes.push(Change { folder: path.clone(), newest: .None })
 }
@@ -73,15 +73,26 @@ pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.s
         try {
             search_entries(root, folder, real_folder(folder)?, mut scan, mut pending)
         } catch {
-            std.sys.IoError { kind, .. } => scan.skip(folder, in_words(kind)),
-            NotDirectory { kind } => scan.skip(folder, "changed into a $kind during the scan"),
+            std.sys.IoError { kind, .. } => skip(mut scan, folder, in_words(kind)),
+            NotDirectory { kind } => skip(mut scan, folder, "changed into a $kind during the scan"),
         }
     }
     for i in 0..scan.projects.len() { scan.projects[i].changed = newest_change(scan.projects[i].path, scan.changes) }
+    put_in_order(mut scan)
+    scan
+}
+
+/// Adds what `other`, a scan of a separate folder, found.
+priv fn add_scan(mut scan: ProjectScan, other: ProjectScan) {
+    for p in other.projects { scan.projects.push(p.clone()) }
+    for f in other.protected { scan.protected.push(f.clone()) }
+    for u in other.unsearched { scan.unsearched.push(u.clone()) }
+}
+
+priv fn put_in_order(mut scan: ProjectScan) {
     scan.projects.sort_by { a, b => generated_bytes(b).cmp(generated_bytes(a)).then(a.path.cmp(b.path)) }
     std.sort.sort_by_key(mut scan.protected) { f => f.path.clone() }
     std.sort.sort_by_key(mut scan.unsearched) { u => u.path.clone() }
-    scan
 }
 
 /// Records `folder`'s `node_modules` and `.next`, and queues its other subfolders. Nothing searches
@@ -122,11 +133,11 @@ priv fn find_dependencies(root: str, modules: str, mut scan: ProjectScan) -> Opt
             .Some(Dependencies { size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), strays })
         } catch {
             std.sys.IoError { kind, .. } => {
-                scan.skip(modules, in_words(kind))
+                skip(mut scan, modules, in_words(kind))
                 .None
             },
             NotDirectory { kind } => {
-                scan.skip(modules, "changed into a $kind during the scan")
+                skip(mut scan, modules, "changed into a $kind during the scan")
                 .None
             },
         },
@@ -144,11 +155,11 @@ priv fn find_build(project: str, folder: str, mut scan: ProjectScan) -> Option<N
             .None
         },
         std.sys.IoError { kind, .. } => {
-            scan.skip(folder, in_words(kind))
+            skip(mut scan, folder, in_words(kind))
             .None
         },
         NotDirectory { kind } => {
-            scan.skip(folder, "changed into a $kind during the scan")
+            skip(mut scan, folder, "changed into a $kind during the scan")
             .None
         },
     }

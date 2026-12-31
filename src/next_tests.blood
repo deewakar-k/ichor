@@ -30,7 +30,7 @@ test "a project shows its dependencies and its build output, and ranks by both" 
         assert std.text.join(build.evidence, " ") == "shop/package.json shop/.next/build-manifest.json"
         // Nobody has looked for the person's own files in there yet.
         assert !build.contents_checked && build.restore_command == ""
-        assert r.summary(plain(), today()).contains("  1.2 KB in generated folders across 2 projects\n  800 bytes dependencies   400 bytes next.js output\n")
+        assert r.summary(plain(), today(), 0).ends_with("\nincludes: 400 bytes of next.js output\n\n1.2 KB found · 2 projects · <0.1s\n")
     }
 }
 

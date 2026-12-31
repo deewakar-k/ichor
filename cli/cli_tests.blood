@@ -44,7 +44,7 @@ test "looking: list, show and plan, for people and for programs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         let (listed, list) = say("/Users/me/code", "")?
-        assert listed == 0 && list.contains("  app ") && list.contains("  clients/chat ") && list.contains("across 2 projects")
+        assert listed == 0 && list.contains("  app ") && list.contains("  clients/chat ") && list.contains(" found - 2 projects - <0.1s\n")
         let (_, list_json) = say("/Users/me/code --json", "")?
         assert std.json.decode<ichor.Report>(list_json)?.projects.len() == 2
         let (shown, page) = say("show clients/chat /Users/me/code", "")?
@@ -136,9 +136,9 @@ test "help, version and mistakes" {
     }
 }
 
-test "without a folder, ichor uses the one you're in" {
+test "without a folder, show, plan and clean use the one you're in" {
     // The disk in memory has no current folder, so this stops at what the words mean.
-    assert parse([]) is .List { folder } && folder == "."
+    assert parse([]) is .Scan { folder } && folder is .None
     assert parse(["show", "app"]) is .Show { project, folder } && project == "app" && folder == "."
     assert parse(["plan", "app"]) is .Plan { project, folder } && project == "app" && folder == "."
     assert parse(["clean", "app"]) is .Clean { project, folder } && project == "app" && folder == "."

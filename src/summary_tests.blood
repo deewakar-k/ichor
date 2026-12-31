@@ -3,7 +3,7 @@ namespace ichor
 
 priv fn sample() -> Report {
     Report {
-        schema_version: 1, root: "/code", complete: true, measured_bytes: 6_200_000,
+        schema_version: 1, root: "/code", searched: ["."], complete: true, measured_bytes: 6_200_000,
         projects: [sample_project("old-storefront", 5_200_000, true), sample_project("clients/chat", 1_000_000, true)],
         protected: [Finding { path: "photos/node_modules", reason: "no package.json beside it" }],
         issues: [],
@@ -27,23 +27,42 @@ priv fn uncolored(text: str) -> str {
     out
 }
 
-test "names, sizes and shares line up, with the total and what was left out" {
+test "size, name and age in columns, then the totals" {
     let r = sample()
     r.projects.push(sample_project("blog", 90_000, true))
     r.measured_bytes = 6_290_000
-    assert r.summary(plain(), today()) == """
+    assert r.summary(plain(), today(), 1_849) == """
+   5.2 MB  old-storefront  147 days ago
+   1.0 MB  clients/chat    147 days ago
+  90.0 KB  blog            147 days ago
 
-  ichor   /code
+not counted:
+  photos/node_modules  no package.json beside it
 
-  old-storefront    5.2 MB   ━━━━━━━━━━━━━━━━━━━━━━━━   83%   147 days ago
-  clients/chat      1.0 MB   ━━━━━───────────────────   16%   147 days ago
-  blog             90.0 KB   ━───────────────────────    1%   147 days ago
+searched: /code
 
-  6.3 MB in dependency folders across 3 projects
+6.3 MB found · 3 projects · 1.8s
 
-  not counted
-  photos/node_modules   no package.json beside it
+"""
+}
 
+test "without a named folder, names start at the home folder" {
+    let r = sample()
+    r.root = "/Users/me"
+    r.searched = ["code", "work"]
+    r.projects = [sample_project("code/shop", 3_000_000, true)]
+    r.measured_bytes = 3_000_000
+    r.protected = [Finding { path: "work/photos/.next", reason: "no package.json beside it" }]
+    assert r.summary(plain(), today(), 1_849) == """
+  3.0 MB  ~/code/shop  147 days ago
+
+not counted:
+  ~/work/photos/.next  no package.json beside it
+
+searched: ~/code, ~/work
+elsewhere: ichor scan <folder>
+
+3.0 MB found · 1 project · 1.8s
 
 """
 }
@@ -53,44 +72,31 @@ test "an incomplete summary says so on the project and on the total" {
     r.complete = false
     r.projects[1].items[0].complete = false
     r.protected = []
-    assert r.summary(plain(), today()) == """
+    assert r.summary(plain(), today(), 1_849) == """
+  5.2 MB  old-storefront  147 days ago
+  1.0 MB  clients/chat    147 days ago  incomplete
 
-  ichor   /code
+searched: /code
 
-  old-storefront   5.2 MB   ━━━━━━━━━━━━━━━━━━━━━━━━   84%   147 days ago
-  clients/chat     1.0 MB   ━━━━━───────────────────   16%   147 days ago   incomplete
-
-  at least 6.2 MB in dependency folders across 2 projects
-
+at least 6.2 MB found · 2 projects · 1.8s
 
 """
 }
 
-test "a very long name gets its own line so the numbers stay in line" {
+test "a very long name doesn't push the other ages away" {
     let r = sample()
     let long = "clients/a-very-long-project-name-that-would-push-the-numbers-away"
     r.projects = [sample_project(long, 5_000_000, true), sample_project("日本語", 3_000, true)]
     r.measured_bytes = 5_003_000
     r.protected = []
-    assert r.summary(plain(), today()) == """
-
-  ichor   /code
-
-  $long
-           5.0 MB   ━━━━━━━━━━━━━━━━━━━━━━━━   100%   147 days ago
-  日本語   3.0 KB   ━───────────────────────    <1%   147 days ago
-
-  5.0 MB in dependency folders across 2 projects
-
-
-"""
+    assert r.summary(plain(), today(), 1_849).starts_with("  5.0 MB  $long  147 days ago\n  3.0 KB  日本語  147 days ago\n")
 }
 
 test "nothing found gives advice" {
     let r = sample()
     r.projects = []
     r.protected = []
-    assert r.summary(plain(), today()) == "\n  ichor   /code\n\n  no dependency or next.js folders found here.\n  try a parent folder containing your projects.\n\n"
+    assert r.summary(plain(), today(), 1_849) == "searched: /code\nelsewhere: ichor scan <folder>\n\nnothing found · 1.8s\n"
 }
 
 test "the summary cleans hostile names, and color changes no words" {
@@ -98,33 +104,37 @@ test "the summary cleans hostile names, and color changes no words" {
     r.projects.push(sample_project("x\u{1b}[2Jy", 50, true))
     r.protected.push(Finding { path: "x\u{1b}[2Jy", reason: "no package.json beside it" })
     r.root = "/x\u{1b}[2Jy"
-    let text = r.summary(plain(), today())
+    let text = r.summary(plain(), today(), 1_849)
     assert !text.contains("\u{1b}")
     assert text.split("x\\x1b[2Jy").len() == 4
-    assert r.summary(Style { color: true, unicode: true }, today()).contains("\u{1b}[")
-    assert uncolored(r.summary(Style { color: true, unicode: true }, today())) == text
+    assert r.summary(Style { color: true, unicode: true }, today(), 1_849).contains("\u{1b}[")
+    assert uncolored(r.summary(Style { color: true, unicode: true }, today(), 1_849)) == text
 }
 
-test "the title and bars are soft, and only the total is crimson" {
-    let text = sample().summary(Style { color: true, unicode: true }, today())
-    assert text.contains("\u{1b}[1;38;2;217;74;94michor\u{1b}[0m")
+test "only the total is crimson" {
+    let text = sample().summary(Style { color: true, unicode: true }, today(), 1_849)
     assert text.contains("\u{1b}[1;38;2;220;31;58m6.2 MB\u{1b}[0m")
-    assert text.contains("\u{1b}[38;2;217;74;94m━━")
     assert text.split("38;2;220;31;58").len() == 2
 }
 
-test "without line characters the bars use a plain one" {
-    let text = sample().summary(Style { color: false, unicode: false }, today())
-    assert text.contains("========================   84%   147 days ago\n") && text.contains("=====-------------------   16%   147 days ago\n")
+test "a terminal limited to keyboard characters gets only those" {
+    assert sample().summary(Style { color: false, unicode: false }, today(), 1_849).ends_with("\n6.2 MB found - 2 projects - 1.8s\n")
 }
 
 test "recent work stands out, and an unreadable project is unknown, never old" {
     let r = sample()
     r.projects[0].last_changed = .Some("2026-12-29T11:00:00Z")
     r.projects[1].last_changed = .None
-    let text = r.summary(plain(), today())
-    assert text.contains("84%   1 day ago\n") && text.contains("16%   unknown\n")
+    let text = r.summary(plain(), today(), 1_849)
+    assert text.contains("old-storefront  1 day ago\n") && text.contains("clients/chat    unknown\n")
     let gold = "\u{1b}[38;2;209;188;140m"
-    let colored = r.summary(Style { color: true, unicode: true }, today())
-    assert colored.contains("${gold}1 day ago") && !sample().summary(Style { color: true, unicode: true }, today()).contains("${gold}147")
+    let colored = r.summary(Style { color: true, unicode: true }, today(), 1_849)
+    assert colored.contains("${gold}1 day ago") && !sample().summary(Style { color: true, unicode: true }, today(), 1_849).contains("${gold}147")
+}
+
+test "an incomplete scan that found nothing doesn't claim there is nothing" {
+    let r = sample()
+    r.projects = []
+    r.complete = false
+    assert r.summary(plain(), today(), 0).ends_with("\nnothing found in what could be read · <0.1s\n")
 }

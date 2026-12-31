@@ -12,13 +12,17 @@ test "everything ichor says is lowercase" {
     let pages: Vec<str> = []
     let empty = sample()
     empty.projects = []
-    pages.push(empty.summary(plain(), today()))
+    pages.push(empty.summary(plain(), today(), 0))
+    empty.searched = []
+    pages.push(empty.summary(plain(), today(), 0))
+    empty.searched = ["code"]
+    pages.push(empty.summary(plain(), today(), 0))
 
     let r = sample()
     r.complete = false
     r.projects[1].items[0].complete = false
     r.projects[1].last_changed = .None
-    pages.push(r.summary(plain(), today()))
+    pages.push(r.summary(plain(), today(), 0))
 
     let d = checked_project()
     pages.push(d.page(plain(), today()))
