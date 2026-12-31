@@ -44,44 +44,118 @@ priv fn known_places(reach: Reach) -> Vec<Known> {
     places
 }
 
-/// Adds what is at the known place `known` in `home`. Adds nothing when there isn't anything.
-priv fn add_known(mut report: Report, home: str, known: Known) needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
-    if known.kind == PACKAGE_CACHE { add_cache(mut report, home, known) } else if known.bundle != "" { add_app_cache(mut report, home, known) } else { add_shown(mut report, home, known) }
+/// What became of a known place. One that isn't there has no arrival at all.
+priv struct Arrival { number: u64, state: State }
+
+priv enum State {
+    /// It is what it should be, as `evidence` proves, and is being measured.
+    Open { evidence: Vec<str> },
+    /// It was left out.
+    Closed { reason: str },
+    /// It couldn't be read.
+    Failed { reason: str },
+}
+
+/// Goes to a known place and starts measuring it when it is what it should be.
+priv fn visit(tour: Tour, number: u64, mut todo: Vec<Errand>, mut finds: Finds) needs { std.sys.Fs, Shelves } {
+    let known = tour.known[number]
+    let top = std.path.join(tour.home, known.path)
+    let state: State = try {
+        if why_closed(top, tour.home)? is .Some(reason) { .Closed { reason } } else {
+            let shelf = Shelves.read(top) catch {
+                // An app's cache has to look like one, and this doesn't look like anything.
+                std.sys.IoError { .. } | NotDirectory { .. } if known.bundle != "" => {
+                    finds.arrivals.push(Arrival { number, state: .Closed { reason: not_the_cache(known) } })
+                    return
+                },
+                _ => ?,
+            }
+            let evidence = evidence_for(known, top, names_on(shelf))
+            if known.kind == PACKAGE_CACHE && evidence.is_empty() { .Closed { reason: not_the_cache(known) } } else {
+                start_tally(top, top_room(known.path), move shelf, tour.keep, mut todo, mut finds)
+                .Open { evidence }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == .NotFound { return }
+            .Failed { reason: in_words(kind) }
+        },
+        NotDirectory { kind } => .Closed { reason: "expected a folder, found a $kind" },
+    }
+    finds.arrivals.push(Arrival { number, state })
+}
+
+priv fn not_the_cache(known: Known) -> str { "it doesn't look like ${known.owner}'s cache" }
+
+/// Adds what was found at the known places to `report`, in their own order.
+priv fn add_known(mut report: Report, tour: Tour, finds: Finds) needs { Apps } {
+    for number in 0..tour.known.len() {
+        let known = tour.known[number]
+        for arrival in finds.arrivals {
+            if arrival.number != number { continue }
+            match arrival.state {
+                .Closed { reason } => report.protected.push(Finding { path: known.path.clone(), reason: reason.clone() }),
+                .Failed { reason } => report.issues.push(Finding { path: known.path.clone(), reason: reason.clone() }),
+                .Open { evidence } => {
+                    let .Some(tally) = tally_at(finds, std.path.join(tour.home, known.path)) else { continue }
+                    if known.kind == PACKAGE_CACHE { add_cache(mut report, tour.home, known, tally, evidence) } else if known.bundle != "" { add_app_cache(mut report, tour.home, known, tally) } else { add_shown(mut report, known, tally) }
+                },
+            }
+        }
+    }
 }
 
 /// Scans the usual code folders and the known caches in `home`, and as much else as `reach` says. Each code
 /// folder is scanned as if it had been named, so nothing in `home` itself counts as proof. Paths in the
 /// report are relative to `home`.
 pub fn report_on_home(home: str, reach: Reach) -> Report needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
+    let Looked { report, .. } = look_at_home(home, reach, false)?
+    report
+}
+
+/// The same report, with a picture of everything that was measured, for a clean.
+pub fn look_closely_at_home(home: str, reach: Reach) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } { look_at_home(home, reach, true)? }
+
+priv fn look_at_home(home: str, reach: Reach, keep: bool) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
     let top = real_folder(home)?
-    let all = no_projects()
+    let tour = Tour { home: home.clone(), known: known_places(reach), ours: [], keep }
+    let errands: Vec<Errand> = [.Visit { number } for number in 0..tour.known.len()]
+    let early = no_finds()
     let searched: Vec<str> = []
     for entry in top.entries {
         if !wants_projects(reach.only, reach.excluded) { break }
         if !is_usual(entry.name) && !(reach.deep && is_open(entry.name)) { continue }
         let folder = std.path.join(home, entry.name)
-        if entry.kind == .Symlink { all.protected.push(ProtectedFolder { path: folder.clone(), reason: FOLLOWS_NO_LINK }) }
+        if entry.kind == .Symlink { early.protected.push(ProtectedFolder { path: folder.clone(), reason: FOLLOWS_NO_LINK }) }
         if entry.kind != .Dir { continue }
         try {
             if std.sys.Fs.stat(folder)?.dev != top.dev {
-                leave_out(mut all, folder, OTHER_DRIVE)
+                leave_out(mut early, folder, OTHER_DRIVE)
                 continue
             }
             searched.push(entry.name.clone())
-            add_scan(mut all, scan_projects(folder)?)
-        } catch {
-            std.sys.IoError { kind, .. } => skip(mut all, folder, in_words(kind)),
-            NotDirectory { kind } => skip(mut all, folder, "changed into a $kind during the scan"),
-        }
+            errands.push(.Search { folder: folder.clone(), within: folder.clone(), dev: top.dev })
+        } catch { std.sys.IoError { kind, .. } => skip(mut early, folder, in_words(kind)) }
     }
-    put_in_order(mut all)
+    let finds = send_out(tour, move errands, move early)
     std.sort.sort_by_key(mut searched) { name => name.clone() }
-    let report = report_from(home, searched, all)
+    let report = report_from(home, searched, projects_in(finds))
     report.deep = reach.deep
-    for known in known_places(reach) { add_known(mut report, home, known) }
+    add_known(mut report, tour, finds)
     if reach.everything && reach.deep && is_wanted(INSTALLERS, "you", reach.only, reach.excluded) { add_installers(mut report, home) }
     settle_report(mut report)
-    report
+    Looked { report, pictures: pictures_in(move finds) }
+}
+
+/// A close look at nothing but the known place `known` in `home`.
+priv fn look_at_known(home: str, move known: Known) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
+    let tour = Tour { home: home.clone(), known: [move known], ours: [], keep: true }
+    let finds = send_out(tour, [.Visit { number: 0 }], no_finds())
+    let report = report_from(home, ["."], no_projects())
+    add_known(mut report, tour, finds)
+    settle_report(mut report)
+    Looked { report, pictures: pictures_in(move finds) }
 }
 
 priv fn is_usual(name: str) -> bool { USUAL_FOLDERS.to_vec().contains(std.text.ascii_lower_str(name)) }

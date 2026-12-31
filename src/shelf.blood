@@ -16,37 +16,60 @@ pub struct Thing {
     pub changed: std.time.Timestamp,
 }
 
+/// One thing in a folder that couldn't be looked at, and why.
+pub struct Trouble {
+    pub name: str,
+    /// What the folder says it is.
+    pub kind: std.sys.FileKind,
+    pub reason: str,
+}
+
+/// A folder and what is in it.
 pub struct Shelf {
-    /// Everything that could be read.
+    /// The drive the folder is on, its serial number there, and its own dates.
+    pub dev: u64,
+    pub inode: u64,
+    pub modified: std.time.Timestamp,
+    pub changed: std.time.Timestamp,
+    /// Everything that could be looked at, and everything that couldn't.
     pub things: Vec<Thing>,
-    /// What couldn't, by name, and why.
-    pub trouble: Vec<Unmeasured>,
+    pub trouble: Vec<Trouble>,
     /// Whether something has a name that isn't text, and is missing here.
     pub odd: bool,
 }
 
 pub shareable service Shelves {
-    /// What the folder at `dir` holds. A link is described itself, never followed.
-    fn read(dir: str) -> Shelf fails { std.sys.IoError }
+    /// The folder at `dir`, which can't be a link to one. A link inside is described itself, never followed.
+    fn read(dir: str) -> Shelf fails { std.sys.IoError, NotDirectory }
 }
 
 /// Lists the folder, then looks at each thing in it.
 pub layer OneByOne: Shelves needs { std.sys.Fs } {
-    fn read(dir: str) -> Shelf fails { std.sys.IoError } {
+    fn read(dir: str) -> Shelf fails { std.sys.IoError, NotDirectory } {
+        let itself = std.sys.Fs.stat(dir)?
+        if itself.kind != .Dir { fail NotDirectory { kind: itself.kind } }
         let found = std.sys.Fs.list_lossless(dir)?
-        let shelf = Shelf { things: [], trouble: [], odd: !found.invalid.is_empty() }
+        let shelf = Shelf { dev: itself.dev, inode: itself.inode, modified: itself.modified, changed: itself.changed, things: [], trouble: [], odd: !found.invalid.is_empty() }
         for entry in found.entries {
             try {
                 let st = std.sys.Fs.stat(std.path.join(dir, entry.name))?
                 // What was listed as one kind and is another now was swapped in between.
                 if st.kind != entry.kind {
-                    shelf.trouble.push(Unmeasured { path: entry.name.clone(), reason: "changed into a ${st.kind} during the scan" })
+                    shelf.trouble.push(Trouble { name: entry.name.clone(), kind: entry.kind, reason: "changed into a ${st.kind} during the scan" })
                     continue
                 }
                 let file = st.kind == .File
                 shelf.things.push(Thing { name: entry.name.clone(), kind: st.kind, len: if file { st.len } else { 0 }, names: if file { st.nlink } else { 0 }, dev: st.dev, inode: st.inode, modified: st.modified, changed: st.changed })
-            } catch { std.sys.IoError { kind, .. } => shelf.trouble.push(Unmeasured { path: entry.name.clone(), reason: in_words(kind) }) }
+            } catch { std.sys.IoError { kind, .. } => shelf.trouble.push(Trouble { name: entry.name.clone(), kind: entry.kind, reason: in_words(kind) }) }
         }
         shelf
     }
+}
+
+/// The names on `shelf` with what each is, in order, whether it could be looked at or not.
+priv fn names_on(shelf: Shelf) -> Vec<std.sys.DirEntry> {
+    let names = [std.sys.DirEntry { name: t.name.clone(), kind: t.kind } for t in shelf.things]
+    for t in shelf.trouble { names.push(std.sys.DirEntry { name: t.name.clone(), kind: t.kind }) }
+    std.sort.sort_by_key(mut names) { e => e.name.clone() }
+    names
 }

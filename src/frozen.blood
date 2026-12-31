@@ -1,19 +1,32 @@
 /// Holds a batch to exactly what was there when the person was asked. Read-only.
 namespace ichor
 
-/// One thing in a folder, with everything that would betray a change or a swap.
-@derive(Eq)
+/// What one folder held, with everything that would betray a change or a swap: for each thing its kind, disk and
+/// serial number, length, number of names and both dates. A copy never has the same serial number.
 priv struct Seen {
-    path: str,
-    kind: std.sys.FileKind,
-    /// The disk and the serial number macOS gives each file. A copy never has the same pair.
-    dev: u64,
-    inode: u64,
-    len: u64,
-    /// How many names the file has, here or anywhere else.
-    names: u64,
-    modified: i64,
-    changed: i64,
+    folder: str,
+    things: Vec<Thing>,
+}
+
+/// Everything in one folder at one moment.
+pub struct Picture {
+    /// The folder itself.
+    priv itself: Thing,
+    /// The folder and all folders in it, in path order.
+    priv folders: Vec<Seen>,
+}
+
+/// For an item that is only there to say why it stays.
+priv fn no_picture() -> Picture {
+    let never = std.time.Timestamp { ns: 0 }
+    Picture { itself: Thing { name: "", kind: .Other, len: 0, names: 0, dev: 0, inode: 0, modified: never, changed: never }, folders: [] }
+}
+
+/// A report, and a picture of everything in it that could be read in full, by its real location. Both come from
+/// one and the same look, so what the person reads is exactly what the pictures show.
+pub struct Looked {
+    pub report: Report,
+    priv pictures: Map<str, Picture>,
 }
 
 /// One item of a batch, with a picture of it taken before the person was asked.
@@ -23,154 +36,166 @@ pub struct FrozenItem {
     priv root: str,
     priv within: str,
     priv target: str,
-    /// Everything in `target`, in path order.
-    priv seen: Vec<Seen>,
+    priv picture: Picture,
 }
 
-/// Freezes everything in a judged report that nothing speaks against. From here on the batch can only
-/// shrink. Something that changed since it was measured is left alone instead.
-pub fn Report.freeze(mut report: Report) -> Vec<FrozenItem> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+/// The pictures of everything that was measured.
+priv fn pictures_in(move finds: Finds) -> Map<str, Picture> {
+    let pictures: Map<str, Picture> = Map.new()
+    for tally in move finds.tallies {
+        let top = tally.top.clone()
+        let .Some(picture) = picture_of(move tally) else { continue }
+        pictures.insert(top, move picture)
+    }
+    pictures
+}
+
+/// The picture in `tally`, or `None` when something is missing in it.
+priv fn picture_of(move tally: Tally) -> Option<Picture> {
+    let Tally { size, itself, seen, .. } = move tally
+    let .Some(itself) = itself else { return .None }
+    if !size.unmeasured.is_empty() || seen.is_empty() { return .None }
+    seen.sort_unstable_by { a, b => a.folder.cmp(b.folder) }
+    .Some(Picture { itself: itself.clone(), folders: seen })
+}
+
+/// Freezes everything in a judged report that nothing speaks against. From here on the batch can only shrink.
+pub fn Looked.freeze(mut looked: Looked) -> Vec<FrozenItem> {
     let batch: Vec<FrozenItem> = []
-    for i in 0..report.items.len() {
-        if report.items[i].left_alone is .Some(_) { continue }
-        match freeze_item(report, report.items[i]) {
-            .Some(frozen) => batch.push(frozen.clone()),
-            .None => report.items[i].left_alone = .Some("changed while ichor was looking"),
+    for i in 0..looked.report.items.len() {
+        if looked.report.items[i].left_alone is .Some(_) { continue }
+        let item = looked.report.items[i].clone()
+        let .Some(frozen) = freeze_item(mut looked, item) else {
+            looked.report.items[i].left_alone = .Some("changed while ichor was looking")
+            continue
         }
+        batch.push(move frozen)
     }
     batch
 }
 
-/// `item` with its picture, or `None` when the disk no longer agrees with the report.
-priv fn freeze_item(report: Report, item: ReportItem) -> Option<FrozenItem> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
-    let target = std.path.normalize(std.path.join(report.root, item.path))
-    let seen = picture(target)?
-    if !as_measured(item, seen) { return .None }
+/// `item` with its picture, or `None` when there is no complete one.
+priv fn freeze_item(mut looked: Looked, item: ReportItem) -> Option<FrozenItem> {
+    let root = looked.report.root.clone()
+    let target = std.path.normalize(std.path.join(root, item.path))
+    let picture = looked.pictures.remove(target)?
     // Each usual code folder was scanned as if it had been named, so proof stops there.
-    let within = if searched_everything(report) { report.root.clone() } else { std.path.join(report.root, item.path.split("/")[0]) }
-    .Some(FrozenItem { item: item.clone(), root: report.root.clone(), within, target, seen })
+    let within = if searched_everything(looked.report) { root.clone() } else { std.path.join(root, item.path.split("/")[0]) }
+    .Some(FrozenItem { item: item.clone(), root, within, target, picture })
 }
 
-/// Whether the picture holds as much as was measured.
-priv fn as_measured(item: ReportItem, seen: Vec<Seen>) -> bool {
-    let bytes: u64 = 0
-    let shared: u64 = 0
-    let names = Names { found: Map.new() }
-    let found = Contents {}
-    for s in seen {
-        match s.kind {
-            .File => {
-                if s.names > 1 { add_name(mut names, s.dev, s.inode, s.names, s.len) } else { bytes += s.len }
-                found.files += 1
-            },
-            .Dir => found.folders += 1,
-            .Symlink => found.links += 1,
-            .Other => found.others += 1,
-        }
-    }
-    settle_names(names, mut bytes, mut shared)
-    // The picture starts with the folder itself, which the report doesn't count.
-    found.folders > 0 && bytes == item.bytes && found == Contents { folders: item.contents.folders + 1, ..item.contents }
-}
-
-/// What is different now, in words, or `None` when everything is exactly as it was. Runs every
-/// check again, then takes the second picture last, as close as possible to acting.
+/// What is different now, in words, or `None` when everything is exactly as it was. Looks at everything again
+/// and runs every check on that very look, as close as possible to acting.
 priv fn what_changed(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
-    let checked = recheck(frozen, now, home, ours)
-    let .Some(after) = picture(frozen.target) else {
+    let (checked, seen) = recheck(frozen, now, home, ours)
+    // What isn't recognized any more wasn't looked into either, and how it changed says more than that.
+    let latest = if seen is .Some(_) { seen } else { picture(frozen.target) }
+    let .Some(after) = latest else {
         let gone = (try std.sys.Fs.stat(frozen.target)).ok() is .None
         return .Some(if gone { "${frozen.item.path} is gone" } else { "${frozen.item.path} couldn't be read again" })
     }
-    if first_difference(frozen.seen, after) is .Some(found) {
+    if first_difference(frozen.target, frozen.picture, after) is .Some(found) {
         return .Some("${std.path.relative(frozen.root, found.path)} ${found.how}")
     }
     checked
 }
 
-/// Why the item would be left alone now, or `None` when it wouldn't. Looks only at its own project, or
-/// only at that cache.
-priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
+/// Why the item would be left alone now, or `None` when it wouldn't, and the picture that says so. Looks only at
+/// its own project, or only at that cache.
+priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> (Option<str>, Option<Picture>) needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
     try {
-        if std.sys.Fs.resolve(frozen.target)? != frozen.target { return .Some("the folder it was in is somewhere else now") }
-        let report = look_again(frozen.item, frozen.root, frozen.within, ours)?
-        report.judge(now, home)
-        for item in report.items { if item.path == frozen.item.path && item.kind == frozen.item.kind { return item.left_alone.clone() } }
-        .Some("ichor can't tell what it is any more")
+        if std.sys.Fs.resolve(frozen.target)? != frozen.target { return (.Some("the folder it was in is somewhere else now"), .None) }
+        let looked = look_again(frozen.item, frozen.root, frozen.within, ours)?
+        looked.report.judge(now, home)
+        for item in looked.report.items { if item.path == frozen.item.path && item.kind == frozen.item.kind { return (item.left_alone.clone(), looked.pictures.remove(frozen.target)) } }
+        (.Some("ichor can't tell what it is any more"), .None)
     } catch {
-        std.sys.IoError { kind, .. } => .Some("its project can't be read: ${in_words(kind)}"),
-        NotDirectory { .. } => .Some("its project isn't a folder any more"),
+        std.sys.IoError { kind, .. } => (.Some("its project can't be read: ${in_words(kind)}"), .None),
+        NotDirectory { .. } => (.Some("its project isn't a folder any more"), .None),
     }
 }
 
-/// A fresh report on nothing but `item`'s own cache or project.
-priv fn look_again(item: ReportItem, root: str, within: str, ours: Vec<Touched>) -> Report needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
-    if item.kind == PACKAGE_CACHE { return report_on_cache(root, item.path, item.owner) }
+/// A fresh, close look at nothing but `item`'s own cache or project.
+priv fn look_again(item: ReportItem, root: str, within: str, ours: Vec<Touched>) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
+    if item.kind == PACKAGE_CACHE { return look_at_known(root, Known { kind: PACKAGE_CACHE, owner: item.owner.clone(), path: item.path.clone() }) }
     if item.kind == APP_CACHE {
-        let report = report_from(root, ["."], no_projects())
-        for (owner, bundle, path) in APP_CACHES { if path == item.path { add_app_cache(mut report, root, Known { kind: APP_CACHE, owner: owner.clone(), path: path.clone(), bundle: bundle.clone() }) } }
-        settle_report(mut report)
-        return report
+        for (owner, bundle, path) in APP_CACHES { if path == item.path { return look_at_known(root, Known { kind: APP_CACHE, owner: owner.clone(), path: path.clone(), bundle: bundle.clone() }) } }
+        return Looked { report: report_from(root, ["."], no_projects()), pictures: Map.new() }
     }
-    report_from(root, ["."], scan_from(within, std.path.normalize(std.path.join(root, item.owner)), ours)?)
+    look_at_project(root, within, std.path.normalize(std.path.join(root, item.owner)), ours)?
 }
 
-/// Everything at and below `target`, in path order, or `None` when any of it couldn't be read.
-priv fn picture(target: str) -> Option<Vec<Seen>> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
-    let seen: Vec<Seen> = [look_at(target)?]
-    let level: Vec<str> = if seen[0].kind == .Dir { [target.clone()] } else { [] }
-    while !level.is_empty() {
-        let parts = std.tasks.par_map_dynamic(level, share_of(level.len()), { folder => look_into(folder) })
-        level = []
-        for part in parts {
-            let .Some(inside) = part else { return .None }
-            for s in inside {
-                if s.kind == .Dir { level.push(s.path.clone()) }
-                seen.push(s.clone())
-            }
-        }
+/// A close look at the projects in `start`, with proof from as far up as `within`. Paths in the report start at `root`.
+priv fn look_at_project(root: str, within: str, start: str, ours: Vec<Touched>) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
+    let finds = search_from(within, start, ours, true)?
+    let report = report_from(root, ["."], projects_in(finds))
+    Looked { report, pictures: pictures_in(move finds) }
+}
+
+/// Everything at and below `target`, or `None` when any of it couldn't be read. Something that isn't a folder is
+/// a picture of just that.
+priv fn picture(target: str) -> Option<Picture> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+    try { picture_of(measured(target, .Any, true)?) } catch {
+        std.sys.IoError { .. } => .None,
+        NotDirectory { kind } => {
+            let st = (try std.sys.Fs.stat(target)).ok()?
+            .Some(Picture { itself: Thing { name: "", kind, len: 0, names: 0, dev: st.dev, inode: st.inode, modified: st.modified, changed: st.changed }, folders: [] })
+        },
     }
-    std.sort.sort_by_key(mut seen) { s => s.path.clone() }
-    .Some(seen)
 }
 
-/// Everything directly in `folder`, or `None` when any of it couldn't be read.
-priv fn look_into(folder: str) -> Option<Vec<Seen>> needs { Shelves } {
-    let shelf = (try Shelves.read(folder)).ok()?
-    if shelf.odd || !shelf.trouble.is_empty() { return .None }
-    .Some([Seen { path: std.path.join(folder, t.name), kind: t.kind, dev: t.dev, inode: t.inode, len: t.len, names: t.names, modified: t.modified.ns, changed: t.changed.ns } for t in shelf.things])
-}
+priv struct Difference { path: str, how: str, rank: u64 }
 
-priv fn look_at(path: str) -> Option<Seen> needs { std.sys.Fs } {
-    let st = (try std.sys.Fs.stat(path)).ok()?
-    let file = st.kind == .File
-    .Some(Seen { path: path.clone(), kind: st.kind, dev: st.dev, inode: st.inode, len: if file { st.len } else { 0 }, names: if file { st.nlink } else { 0 }, modified: st.modified.ns, changed: st.changed.ns })
-}
-
-priv struct Difference { path: str, how: str }
-
-/// The difference that says the most. A file explains more than the folder around it, whose dates
-/// change along with it, and something new or gone explains more than something changed.
-priv fn first_difference(before: Vec<Seen>, after: Vec<Seen>) -> Option<Difference> {
+/// The difference between two pictures of `target` that says the most. A file explains more than the folder
+/// around it, whose dates change along with it, and something new or gone explains more than something changed.
+priv fn first_difference(target: str, before: Picture, after: Picture) -> Option<Difference> {
     // Not the same folder at all: whatever is inside doesn't matter.
-    if before[0].kind != after[0].kind || before[0].inode != after[0].inode || before[0].dev != after[0].dev {
-        return .Some(Difference { path: before[0].path.clone(), how: "changed" })
+    if before.itself.kind != after.itself.kind || before.itself.inode != after.itself.inode || before.itself.dev != after.itself.dev {
+        return .Some(Difference { path: target.clone(), how: "changed", rank: 0 })
     }
     let best: Option<Difference> = .None
-    let best_rank: u64 = 9
+    if before.itself != after.itself { best = .Some(Difference { path: target.clone(), how: "changed", rank: 2 }) }
     let i: u64 = 0
     let j: u64 = 0
-    while i < before.len() || j < after.len() {
-        let gone = j == after.len() || (i < before.len() && before[i].path < after[j].path)
-        let new = !gone && (i == before.len() || after[j].path < before[i].path)
-        let it = if gone { before[i] } else { after[j] }
-        let how = if gone { "is gone" } else if new { "is new" } else if before[i] != after[j] { "changed" } else { "" }
-        let rank: u64 = if it.kind != .Dir { 0 } else if how == "changed" { 2 } else { 1 }
-        if how != "" && rank < best_rank {
-            best = .Some(Difference { path: it.path.clone(), how: how.clone() })
-            best_rank = rank
+    while i < before.folders.len() || j < after.folders.len() {
+        let gone = j == after.folders.len() || (i < before.folders.len() && before.folders[i].folder < after.folders[j].folder)
+        let new = !gone && (i == before.folders.len() || after.folders[j].folder < before.folders[i].folder)
+        if gone { compare(before.folders[i].folder, before.folders[i].things, [], mut best) } else if new { compare(after.folders[j].folder, [], after.folders[j].things, mut best) } else {
+            compare(before.folders[i].folder, before.folders[i].things, after.folders[j].things, mut best)
         }
         if !new { i += 1 }
         if !gone { j += 1 }
     }
     best
+}
+
+/// Looks for a better difference than `best` in what `folder` held `before` and `after`.
+priv fn compare(folder: str, before: Vec<Thing>, after: Vec<Thing>, mut best: Option<Difference>) {
+    // macOS nearly always answers in the same order, and nearly always nothing changed.
+    if before == after { return }
+    let old = in_name_order(before)
+    let now = in_name_order(after)
+    let i: u64 = 0
+    let j: u64 = 0
+    while i < old.len() || j < now.len() {
+        let gone = j == now.len() || (i < old.len() && old[i].name < now[j].name)
+        let new = !gone && (i == old.len() || now[j].name < old[i].name)
+        let it = if gone { old[i] } else { now[j] }
+        let how = if gone { "is gone" } else if new { "is new" } else if old[i] != now[j] { "changed" } else { "" }
+        if how != "" { keep_better(Difference { path: std.path.join(folder, it.name), how: how.clone(), rank: if it.kind != .Dir { 0 } else if how == "changed" { 2 } else { 1 } }, mut best) }
+        if !new { i += 1 }
+        if !gone { j += 1 }
+    }
+}
+
+/// Keeps `found` when it says more than `best`, or as much and comes earlier in path order.
+priv fn keep_better(found: Difference, mut best: Option<Difference>) {
+    if best is .Some(b) && (b.rank < found.rank || (b.rank == found.rank && b.path <= found.path)) { return }
+    best = .Some(found.clone())
+}
+
+priv fn in_name_order(things: Vec<Thing>) -> Vec<Thing> {
+    let sorted = things.clone()
+    sorted.sort_unstable_by { a, b => a.name.cmp(b.name) }
+    sorted
 }

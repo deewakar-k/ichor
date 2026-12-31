@@ -10,33 +10,20 @@ const INSTALL_SECONDS: i64 = 60
 /// Room for packages that build or download the rest of themselves after they arrive.
 const SETUP_SECONDS: i64 = 600
 
-/// Paths of files in `modules` that were written well after the rest of their package. Folders
-/// that can't be read are skipped here, because measuring already reports them.
-priv fn find_edits(modules: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+/// Paths of files in `packages` that were written well after the rest of their package.
+priv fn find_edits(packages: Vec<Package>) -> Vec<str> needs { std.sys.Fs } {
     let edits: Vec<str> = []
-    let _ = real_folder(modules)?
-    let shelves: Vec<str> = [modules.clone()]
-    loop {
-        let shelf = shelves.pop() ?? break
-        for name in folders_in(shelf) {
-            let path = std.path.join(shelf, name)
-            if name.starts_with("@") {
-                for inner in folders_in(path) { check_dates(std.path.join(path, inner), mut shelves, mut edits) }
-            } else if name == ".pnpm" {
-                // pnpm keeps each package in a folder of its own, one level further down.
-                for inner in folders_in(path) { shelves.push("$path/$inner/node_modules") }
-            } else if !name.starts_with(".") {
-                check_dates(path, mut shelves, mut edits)
-            }
-        }
+    for p in packages {
+        // Nearly every package was written in one go. Only one that wasn't is worth a closer look.
+        if p.last > p.first && p.last - p.first > INSTALL_SECONDS * 1_000_000_000 { check_dates(p.path, mut edits) }
     }
     edits.sort()
     edits
 }
 
-/// Adds the late files of the package at `package` to `edits`. Packages nested inside it have
-/// their own dates, so their shelf is queued instead.
-priv fn check_dates(package: str, mut shelves: Vec<str>, mut edits: Vec<str>) needs { std.sys.Fs } {
+/// Adds the late files of the package at `package` to `edits`. Packages nested inside it have their own
+/// dates, so they are left out.
+priv fn check_dates(package: str, mut edits: Vec<str>) needs { std.sys.Fs } {
     let files: Vec<(str, i64)> = []
     let installed: i64 = std.i64.MAX
     let folders: Vec<str> = [package.clone()]
@@ -45,11 +32,9 @@ priv fn check_dates(package: str, mut shelves: Vec<str>, mut edits: Vec<str>) ne
         for entry in entries_in(folder) {
             let path = std.path.join(folder, entry.name)
             if entry.kind == .Dir {
-                if entry.name == "node_modules" { shelves.push(move path) } else { folders.push(move path) }
+                if entry.name != "node_modules" { folders.push(move path) }
             } else if (try regular_file(path)).ok() is .Some(file) {
                 installed = std.num.min(installed, file.changed.ns)
-                // Both dates must be late. A changed permission moves only one of them, and
-                // unpacking an old file moves only the other.
                 files.push((path, std.num.min(file.changed.ns, file.modified.ns)))
             }
         }
@@ -71,5 +56,3 @@ priv fn sets_itself_up(package: str) -> bool needs { std.sys.Fs } {
 priv fn entries_in(folder: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
     try { real_folder(folder)?.entries } catch { std.sys.IoError { .. } | NotDirectory { .. } => [] }
 }
-
-priv fn folders_in(folder: str) -> Vec<str> needs { std.sys.Fs } { [e.name.clone() for e in entries_in(folder) if e.kind == .Dir] }

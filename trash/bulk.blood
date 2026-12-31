@@ -7,21 +7,29 @@ namespace ichor.trash
 @repr(C) struct Wanted { count: u16, reserved: u16, common: u32, volume: u32, dir: u32, file: u32, fork: u32 }
 
 pub shareable extern service Kernel {
-    fn open_folder(path: std.ffi.CStr, flags: i32) -> i32 fails { std.os.Errno } = "open"
+    /// `path` has to end with a zero.
+    fn open_folder(@ptr path: [u8], flags: i32) -> i32 fails { std.os.Errno } = "open"
     fn close_folder(fd: i32) -> i32 = "close"
     fn read_folder(fd: i32, wanted: Wanted, mut into: [u8], options: u64) -> i32 fails { std.os.Errno } = "getattrlistbulk"
+    fn describe_folder(fd: i32, wanted: Wanted, mut into: [u8], options: u32) -> i32 fails { std.os.Errno } = "fgetattrlist"
 }
 
-/// Only for reading, only a folder, and never through a link.
-const FOLDER_ONLY: i32 = 0x100000 + 0x100
+/// Only for reading, only a folder, never through a link, and not for programs this one starts.
+const FOLDER_ONLY: i32 = 0x100000 + 0x100 + 0x1000000
 /// Which answers came, a name, the drive, the kind, two dates and the serial number.
 const COMMON: u32 = 0x82000c0b
 /// How many names a file has, and its length.
 const FILE: u32 = 0x201
-const ROOM: u64 = 131_072
+/// The same as `COMMON`, without the name.
+const ITSELF: u32 = 0x82000c0a
+
+/// Room for the answers about a big folder. Most are small and fit in the much smaller room every read starts with.
+const BIG_ROOM: u64 = 262_144
+/// More than one answer can ever take.
+const LONGEST: u64 = 2_048
 
 pub layer InBulk: ichor.Shelves needs { Kernel, std.sys.Fs } {
-    fn read(dir: str) -> ichor.Shelf fails { std.sys.IoError } {
+    fn read(dir: str) -> ichor.Shelf fails { std.sys.IoError, ichor.NotDirectory } {
         // Anything unusual is left to the slow way, which knows how to describe the trouble.
         (try read_bulk(dir)).ok() ?? { provide { ichor.OneByOne } { ichor.Shelves.read(dir)? } }
     }
@@ -31,68 +39,77 @@ pub layer InBulk: ichor.Shelves needs { Kernel, std.sys.Fs } {
 priv struct Unusual {}
 
 priv fn read_bulk(dir: str) -> ichor.Shelf needs { Kernel } fails { Unusual } {
-    provide { std.mem.Arena } {
-        let path = std.ffi.CStr.from_str(dir) catch { std.Malformed { .. } => fail Unusual {} }
-        let fd = Kernel.open_folder(path, FOLDER_ONLY) catch { std.os.Errno { .. } => fail Unusual {} }
-        defer { let _ = Kernel.close_folder(fd) }
-        let shelf = ichor.Shelf { things: [], trouble: [], odd: false }
-        let room: Vec<u8> = Vec.filled(ROOM, 0)
-        let wanted = Wanted { count: 5, reserved: 0, common: COMMON, volume: 0, dir: 0, file: FILE, fork: 0 }
-        loop {
-            let count = Kernel.read_folder(fd, wanted, mut room, 0) catch { std.os.Errno { .. } => fail Unusual {} }
-            if count == 0 { return shelf }
-            let at: u64 = 0
-            for _ in 0..count {
-                let size = number(room, at, 4)?
-                if size < 24 { fail Unusual {} }
-                add_thing(room, at, at + size, mut shelf)?
-                at += size
-            }
+    let path = std.bytes.Bytes.with_capacity(dir.len() + 1)
+    path.push_str(dir)
+    path.push_byte(0)
+    let fd = Kernel.open_folder(path, FOLDER_ONLY) catch { std.os.Errno { .. } => fail Unusual {} }
+    defer { let _ = Kernel.close_folder(fd) }
+    let room: [u8; 16384] = [0u8; 16384]
+    let shelf = shelf_itself(fd, mut room)?
+    if !add_things(fd, mut room, mut shelf)? {
+        let more: Vec<u8> = Vec.filled(BIG_ROOM, 0)
+        let _ = add_things(fd, mut more, mut shelf)?
+    }
+    shelf
+}
+
+/// The open folder's own details, on a shelf that is still empty.
+priv fn shelf_itself(fd: i32, mut room: [u8]) -> ichor.Shelf needs { Kernel } fails { Unusual } {
+    let wanted = Wanted { count: 5, reserved: 0, common: ITSELF, volume: 0, dir: 0, file: 0, fork: 0 }
+    let _ = Kernel.describe_folder(fd, wanted, mut room, 0) catch { std.os.Errno { .. } => fail Unusual {} }
+    if number(room, 0) != 72 || number(room, 4) != ITSELF.to_u64() || number(room, 28) != 2 { fail Unusual {} }
+    ichor.Shelf { dev: number(room, 24), inode: std.bytes.load_u64_le(room, 64), modified: date(room, 32)?, changed: date(room, 48)?, things: [], trouble: [], odd: false }
+}
+
+/// Adds the next answers to `shelf`, as many as fit in `room`. Says whether that was everything.
+priv fn add_things(fd: i32, mut room: [u8], mut shelf: ichor.Shelf) -> bool needs { Kernel } fails { Unusual } {
+    let wanted = Wanted { count: 5, reserved: 0, common: COMMON, volume: 0, dir: 0, file: FILE, fork: 0 }
+    loop {
+        let count = Kernel.read_folder(fd, wanted, mut room, 0) catch { std.os.Errno { .. } => fail Unusual {} }
+        if count == 0 { return true }
+        let at: u64 = 0
+        for _ in 0..count {
+            if at + 4 > room.len() { fail Unusual {} }
+            let size = number(room, at)
+            if size > room.len() - at { fail Unusual {} }
+            if thing_in(room[at..at + size])? is .Some(thing) { shelf.things.push(thing.clone()) } else { shelf.odd = true }
+            at += size
         }
+        // With hardly any room left there are probably more, and those come faster in a bigger room.
+        if room.len() < BIG_ROOM && at + LONGEST > room.len() { return false }
     }
 }
 
-/// Reads one answer, which starts at `at` and ends before `end`.
-priv fn add_thing(room: Vec<u8>, at: u64, end: u64, mut shelf: ichor.Shelf) fails { Unusual } {
-    if end > room.len() || number(room, at + 4, 4)? != COMMON.to_u64() { fail Unusual {} }
-    let name_at = at + 24
-    let start = name_at + number(room, name_at, 4)?
-    let length = number(room, name_at + 4, 4)?
-    if length == 0 || start + length > end { fail Unusual {} }
-    let kind: std.sys.FileKind = match number(room, at + 36, 4)? { 1 => .File, 2 => .Dir, 5 => .Symlink, _ => .Other }
+/// What one answer describes, or `None` when its name isn't text.
+priv fn thing_in(answer: [u8]) -> Option<ichor.Thing> fails { Unusual } {
+    if answer.len() < 80 || number(answer, 4) != COMMON.to_u64() { fail Unusual {} }
+    let kind: std.sys.FileKind = match number(answer, 36) { 1 => .File, 2 => .Dir, 5 => .Symlink, _ => .Other }
     let file = kind == .File
-    if file && number(room, at + 16, 4)? != FILE.to_u64() { fail Unusual {} }
+    if file && (answer.len() < 92 || number(answer, 16) != FILE.to_u64()) { fail Unusual {} }
+    let start = 24 + number(answer, 24)
+    let length = number(answer, 28)
+    if length == 0 || start + length > answer.len() { fail Unusual {} }
     // The name ends with a zero that isn't part of it.
-    let name = room[start..start + length - 1].to_str() catch {
-        std.Malformed { .. } => {
-            shelf.odd = true
-            return
-        },
-    }
-    shelf.things.push(ichor.Thing {
-        name: name.clone(),
+    let name = std.text.from_utf8_slice(answer[start..start + length - 1]) catch { std.Malformed { .. } => return .None }
+    .Some(ichor.Thing {
+        name,
         kind,
-        len: if file { number(room, at + 84, 8)? } else { 0 },
-        names: if file { number(room, at + 80, 4)? } else { 0 },
-        dev: number(room, at + 32, 4)?,
-        inode: number(room, at + 72, 8)?,
-        modified: date(room, at + 40)?,
-        changed: date(room, at + 56)?,
+        len: if file { std.bytes.load_u64_le(answer, 84) } else { 0 },
+        names: if file { number(answer, 80) } else { 0 },
+        dev: number(answer, 32),
+        inode: std.bytes.load_u64_le(answer, 72),
+        modified: date(answer, 40)?,
+        changed: date(answer, 56)?,
     })
 }
 
-/// The number in the `width` bytes at `at`, smallest first.
-priv fn number(room: Vec<u8>, at: u64, width: u64) -> u64 fails { Unusual } {
-    if at + width > room.len() { fail Unusual {} }
-    let value: u64 = 0
-    for i in 0..width { value = value * 256 + room[at + width - 1 - i].to_u64() }
-    value
-}
+/// The four-byte number at `at`.
+priv fn number(room: [u8], at: u64) -> u64 { std.bytes.load_u32_le(room, at).to_u64() }
 
 /// Seconds, then billionths of one.
-priv fn date(room: Vec<u8>, at: u64) -> std.time.Timestamp fails { Unusual } {
-    let seconds = number(room, at, 8)?
-    let rest = number(room, at + 8, 8)?
+priv fn date(room: [u8], at: u64) -> std.time.Timestamp fails { Unusual } {
+    let seconds = std.bytes.load_u64_le(room, at)
+    let rest = std.bytes.load_u64_le(room, at + 8)
     // Dates before 1970 or centuries away are for the slow way.
     if seconds > 9_000_000_000 || rest >= 1_000_000_000 { fail Unusual {} }
     std.time.Timestamp { ns: seconds.to_i64() * 1_000_000_000 + rest.to_i64() }

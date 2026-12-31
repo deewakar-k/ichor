@@ -50,6 +50,9 @@ priv fn change(what: str, app: str) needs { std.sys.Fs } fails { std.sys.IoError
             std.sys.Fs.remove("$modules/.bin/react")?
             std.sys.Fs.symlink("../react/package.json", "$modules/.bin/react")?
         },
+        // As if something was put there and taken out again.
+        "dated folder" => std.sys.Fs.set_times(modules, .Omit, .At { value: std.time.Timestamp { ns: 1_000_000_000_000_000_000 } })?,
+        "dated inner folder" => std.sys.Fs.set_times("$modules/react/lib", .Omit, .At { value: std.time.Timestamp { ns: 1_000_000_000_000_000_000 } })?,
         "lockfile" => std.sys.write_text("$app/package-lock.json", "{\"packages\":{}}")?,
         "manifest" => std.sys.Fs.remove("$app/package.json")?,
         _ => {},
@@ -62,9 +65,9 @@ priv fn long_after() -> std.time.Timestamp needs { std.sys.Clock } { std.time.Ti
 /// The first item of `project` in `dir`, frozen even when it must be left alone. `None` when there is no
 /// such project, or it couldn't be frozen.
 priv fn freeze_one(dir: str, project: str, now: std.time.Timestamp, home: str) -> Option<FrozenItem> needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
-    let report = report_on(dir)?
-    report.judge(now, home)
-    for item in report.items { if item.owner == project && item.kind == DEPENDENCIES { return freeze_item(report, item) } }
+    let looked = look_at_project(dir, dir, dir, [])?
+    looked.report.judge(now, home)
+    for item in looked.report.items { if item.owner == project && item.kind == DEPENDENCIES { return freeze_item(mut looked, item) } }
     .None
 }
 
@@ -100,6 +103,8 @@ test "every kind of change inside is noticed and named" {
         assert after("new folder")? == "app/node_modules/react/empty is new"
         assert after("lost file")? == "$file is gone"
         assert after("lost folder")? == "app/node_modules is gone"
+        assert after("dated folder")? == "app/node_modules changed"
+        assert after("dated inner folder")? == "app/node_modules/react/lib changed"
     }
 }
 
@@ -189,9 +194,9 @@ test "ichor's own moves don't make the next project look used, and somebody else
             std.sys.write_text("$home/code/app/.next/build-manifest.json", "")?
             make_old("$home/code")?
             let now = std.sys.Clock.wall()
-            let report = report_on_home(home, Reach { deep: false, everything: false, only: [], excluded: [] })?
-            report.judge(now, home)
-            let batch = report.freeze()
+            let looked = look_closely_at_home(home, Reach { deep: false, everything: false, only: [], excluded: [] })?
+            looked.report.judge(now, home)
+            let batch = looked.freeze()
             assert batch.len() == 3 && batch[0].item.owner == "code/app/packages/app"
             if meddle { std.sys.write_text("$home/code/app/packages/notes.txt", "x")? }
             let r = carry_out(batch, now, home)
@@ -201,24 +206,65 @@ test "ichor's own moves don't make the next project look used, and somebody else
     }
 }
 
-test "what no longer agrees with the scan isn't frozen" {
-    for what in ["same count, more bytes", "same bytes, more folders", "same bytes, more links"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+test "what changed right after ichor looked is never moved, even before the question" {
+    for (what, why) in [("same count, more bytes", "package.json changed"), ("same bytes, more folders", "new is new"), ("same bytes, more links", "new is new")] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
             make_named("a")?
             make_named("b")?
-            let report = report_on("/Users/me/code")?
-            report.judge(today(), "/Users/me")
+            let looked = look_closely_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
+            looked.report.judge(today(), "/Users/me")
             let react = "${modules_of("a")}/react"
             match what {
                 "same count, more bytes" => std.sys.write_text("$react/package.json", "{ }")?,
                 "same bytes, more folders" => std.sys.Fs.make_dir_all("$react/new")?,
                 _ => std.sys.Fs.symlink("package.json", "$react/new")?,
             }
-            let batch = report.freeze()
-            assert batch.len() == 1 && batch[0].item.owner == "b"
-            for i in report.items { assert (i.left_alone == .Some("changed while ichor was looking")) == (i.owner == "a") }
+            let batch = looked.freeze()
+            assert batch.len() == 2
+            let r = carry_out(batch, today(), "/Users/me")
+            assert told(r.lines[0]) == "skipped: code/a/node_modules/react/$why" && told(r.lines[1]).starts_with("moved to ")
+            assert std.sys.Fs.exists("$react/package.json")? && !std.sys.Fs.exists(modules_of("b"))?
         }
     }
+}
+
+test "what couldn't be read in full has no picture, so it can't be frozen even if nothing else speaks against it" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+        make_named("a")?
+        make_named("b")?
+        std.sys.Fs.make_dir_all("${modules_of("a")}/react/locked")?
+        provide { LockedInReport, OneByOne } {
+            let looked = look_closely_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
+            for i in 0..looked.report.items.len() { looked.report.items[i].left_alone = .None }
+            let batch = looked.freeze()
+            assert batch.len() == 1 && batch[0].item.owner == "code/b"
+            for i in looked.report.items { assert (i.left_alone == .Some("changed while ichor was looking")) == (i.owner == "code/a") }
+        }
+    }
+}
+
+priv fn a_file(name: str, len: u64) -> Thing { Thing { name: name.clone(), kind: .File, len, names: 1, dev: 1, inode: 1, modified: std.time.Timestamp { ns: 0 }, changed: std.time.Timestamp { ns: 0 } } }
+
+priv fn a_folder(name: str, inode: u64) -> Thing { Thing { name: name.clone(), kind: .Dir, len: 0, names: 0, dev: 1, inode, modified: std.time.Timestamp { ns: 0 }, changed: std.time.Timestamp { ns: 0 } } }
+
+/// What is said about `/t` when it held `before` and holds `after`.
+priv fn said(before: Vec<Seen>, after: Vec<Seen>) -> str {
+    if first_difference("/t", Picture { itself: a_folder("", 1), folders: before.clone() }, Picture { itself: a_folder("", 1), folders: after.clone() }) is .Some(d) { "${d.path} ${d.how}" } else { "nothing" }
+}
+
+test "the difference that says the most is named, and the first one of those" {
+    let old: Vec<Seen> = [Seen { folder: "/t", things: [a_folder("a", 2), a_file("a.js", 1), a_file("z.js", 1)] }, Seen { folder: "/t/a", things: [a_file("b", 1)] }]
+    // The same things in another order are the same things.
+    assert said(old, [Seen { folder: "/t", things: [a_file("z.js", 1), a_folder("a", 2), a_file("a.js", 1)] }, Seen { folder: "/t/a", things: [a_file("b", 1)] }]) == "nothing"
+    // Three files differ. `a.js` comes before `a/b` on the disk's own list, and `z.js` last.
+    assert said(old, [Seen { folder: "/t", things: [a_folder("a", 2), a_file("a.js", 2), a_file("z.js", 2)] }, Seen { folder: "/t/a", things: [a_file("b", 2)] }]) == "/t/a.js changed"
+    assert said(old, [Seen { folder: "/t", things: [a_folder("a", 2), a_file("a.js", 1), a_file("z.js", 2)] }, Seen { folder: "/t/a", things: [a_file("b", 2)] }]) == "/t/a/b changed"
+    // A folder that changed says less than a new one, and that less than a file.
+    assert said(old, [Seen { folder: "/t", things: [a_folder("a", 3), a_file("a.js", 1), a_folder("new", 4), a_file("z.js", 1)] }, Seen { folder: "/t/a", things: [a_file("b", 1)] }, Seen { folder: "/t/new", things: [] }]) == "/t/new is new"
+    // What is in a new folder says more than the folder, just like what was in one that is gone.
+    assert said(old, [Seen { folder: "/t", things: [a_folder("a", 2), a_file("a.js", 1), a_folder("new", 4), a_file("z.js", 1)] }, Seen { folder: "/t/a", things: [a_file("b", 1)] }, Seen { folder: "/t/new", things: [a_file("x", 1)] }]) == "/t/new/x is new"
+    assert said(old, [Seen { folder: "/t", things: [a_file("a.js", 1), a_file("z.js", 1)] }]) == "/t/a/b is gone"
+    assert said(old, [Seen { folder: "/t", things: [a_folder("a", 3), a_file("a.js", 1), a_file("z.js", 1)] }, Seen { folder: "/t/a", things: [a_file("b", 1)] }]) == "/t/a changed"
 }
 
 test "a code folder replaced by a link is noticed, even when everything inside is the same" {
@@ -234,9 +280,9 @@ test "a code folder replaced by a link is noticed, even when everything inside i
 test "a second look accepts no proof from the home folder either" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_named("a")?
-        let report = report_on_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
-        report.judge(today(), "/Users/me")
-        let batch = report.freeze()
+        let looked = look_closely_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
+        looked.report.judge(today(), "/Users/me")
+        let batch = looked.freeze()
         std.sys.Fs.rename("/Users/me/code/a/package-lock.json", "/Users/me/package-lock.json")?
         std.sys.write_text("/Users/me/package.json", "{\"workspaces\":[\"code/*\"]}")?
         assert what_changed(batch[0], today(), "/Users/me", []) == .Some("ichor can't tell what it is any more")
@@ -246,9 +292,9 @@ test "a second look accepts no proof from the home folder either" {
 test "something marked after it was frozen is never moved" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         for name in ["a", "b"] { make_named(name)? }
-        let report = report_on("/Users/me/code")?
-        report.judge(today(), "/Users/me")
-        let batch = report.freeze()
+        let looked = look_at_project("/Users/me/code", "/Users/me/code", "/Users/me/code", [])?
+        looked.report.judge(today(), "/Users/me")
+        let batch = looked.freeze()
         batch[0].item.left_alone = .Some("because")
         let r = carry_out(batch, today(), "/Users/me")
         assert told(r.lines[0]) == "skipped: because" && told(r.lines[1]).starts_with("moved")

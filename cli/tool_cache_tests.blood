@@ -189,3 +189,20 @@ test "the short pages don't measure pnpm's store or go's modules" {
         } }
     }
 }
+
+test "a letter with an accent, or an emoji, in the middle of a checksum is just a wrong name" {
+    // Each of these has the right length, with one letter of several bytes just where the checksum ends.
+    let cases: Vec<(str, str)> = [
+        (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/notes-\u{e9}/x"), (".cargo/registry", "src/caf\u{e9}1949cf8c6b5b557/x"),
+        ("Library/Caches/go-build", "00/${SUM[0..63]}\u{e9}a"), ("Library/Caches/Yarn", "v6/npm-x\u{e9}${SHA[0..39]}/x"), (".bun/install/cache", "02b5f9d5deabbc9\u{e9}-1e2ff3c4a5b6c7d.npm"),
+        (SLACK, "Cache_Data/1e2ff3c4a5b6c7\u{1fa78}"),
+    ]
+    for (cache, extra) in cases {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            if cache == SLACK { add_app_cache(cache)? } else if cache == ".bun/install/cache" { add_bun_cache("/Users/me")? } else { add_tool_cache("/Users/me", cache)? }
+            put("/Users/me/$cache/$extra", "x")?
+            assert reason_for(cache)? == "1 thing inside may be yours"
+        }
+    }
+}

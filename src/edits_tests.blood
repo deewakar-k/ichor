@@ -20,10 +20,10 @@ priv fn put(path: str, second: i64, text: str) needs { std.sys.Fs } fails { std.
     std.sys.Fs.set_times(full, .Omit, .At { value: std.time.Timestamp { ns: (1_000_000 + second) * 1_000_000_000 } })?
 }
 
-priv fn edits() -> str needs { std.sys.Fs } {
+priv fn edits() -> str needs { std.sys.Fs, std.tasks.Tasks } {
     provide { Dated, OneByOne } {
         try {
-            std.text.join([std.path.relative(MODULES, p) for p in find_edits(MODULES)?], " ")
+            std.text.join([std.path.relative(MODULES, p) for p in find_edits(packages_in(measured(MODULES, .ModulesTop, false)?))], " ")
         } catch { std.sys.IoError { .. } | NotDirectory { .. } => "failed" }
     }
 }

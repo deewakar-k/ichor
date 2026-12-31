@@ -35,15 +35,15 @@ const NEXT_FILES: [str; 20] = [
 ]
 const NEXT_FOLDERS: [str; 7] = ["cache", "dev", "diagnostics", "server", "standalone", "static", "types"]
 
-/// Everything in the `.next` at `folder` that may be the person's own. `marked` are the suspicious names
-/// already seen while measuring it. A standalone build holds a copy of the project's `.env`, which counts.
-priv fn build_strays(folder: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
-    for entry in real_folder(folder)?.entries {
-        let made = (entry.kind == .File && NEXT_FILES.to_vec().contains(entry.name)) || (entry.kind == .Dir && NEXT_FOLDERS.to_vec().contains(entry.name))
-        if !made && entry.name != ".DS_Store" && !is_marked(entry.name) { strays.push(Stray { path: std.path.join(folder, entry.name), reason: "not made by next.js" }) }
-    }
-    add_saved_in_git(folder, mut strays)
+/// Whether Next.js puts something called this directly in `.next`.
+priv fn is_next_name(e: std.sys.DirEntry) -> bool { (e.kind == .File && is_one_of(e.name, NEXT_FILES)) || (e.kind == .Dir && is_one_of(e.name, NEXT_FOLDERS)) }
+
+/// Everything in the `.next` that `tally` measured that may be the person's own. A standalone build holds a
+/// copy of the project's `.env`, which counts.
+priv fn build_strays(tally: Tally) -> Vec<Stray> needs { std.sys.Fs } {
+    let strays = [marked_stray(path) for path in tally.size.marked]
+    for path in tally.strays { strays.push(Stray { path: path.clone(), reason: "not made by next.js" }) }
+    add_saved_in_git(tally.top, mut strays)
     std.sort.sort_by_key(mut strays) { x => x.path.clone() }
     strays
 }

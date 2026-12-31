@@ -1,0 +1,70 @@
+/// Judges names while a folder is measured. Every tool sorts its cache in its own way, so what may be in a
+/// folder depends on where in the cache that folder is: its room.
+namespace ichor
+
+/// Where in a measured folder another folder is.
+@derive(Copy, Eq)
+priv enum Room {
+    /// Nothing in here is judged, because packages bring files of every kind.
+    Any,
+    // `Top` is always the measured folder itself.
+    NpmTop, NpmPackages, NpmSorted,
+    BunTop, BunGroup, BunVersions,
+    YarnTop, YarnVersion, YarnZips,
+    PnpmTop, PnpmLookups, PnpmTools,
+    UvTop,
+    PipTop, PipPages, PipWheels,
+    CargoTop, CargoArchives, CargoIndex, CargoSources, CargoCrates, CargoUnpacked,
+    GoTop, GoResults,
+    CodeTop,
+    WebTop, WebData, WebIndex, WebHints,
+    SongTop, SongFiles,
+    NextTop,
+    // A `node_modules`. `Shelf` and `Scope` are the ones further down, inside a package or in pnpm's own folder.
+    ModulesTop, ScopeTop, Shelf, Scope, PnpmFolder, PnpmHolder, PackageTop, PackageInside,
+}
+
+/// The room behind `e`, or `None` when no tool puts something like that in `room`. Things that aren't
+/// folders have nothing behind them, so for those only `None` means something.
+priv fn room_behind(room: Room, e: std.sys.DirEntry) -> Option<Room> {
+    // Finder leaves its view settings in any folder a person opens.
+    if room == .Any || e.name == ".DS_Store" { return .Some(.Any) }
+    match room {
+        .Any => .Some(.Any),
+        .NpmTop | .NpmPackages | .NpmSorted => npm_room(room, e),
+        .BunTop | .BunGroup | .BunVersions => bun_room(room, e),
+        .CodeTop | .WebTop | .WebData | .WebIndex | .WebHints | .SongTop | .SongFiles => app_room(room, e),
+        .NextTop => when(is_marked(e.name) || is_next_name(e), .Any),
+        .ModulesTop | .ScopeTop | .Shelf | .Scope | .PnpmFolder | .PnpmHolder | .PackageTop | .PackageInside => .Some(modules_room(room, e)),
+        .YarnTop | .YarnVersion | .YarnZips | .PnpmTop | .PnpmLookups | .PnpmTools | .UvTop | .PipTop | .PipPages | .PipWheels | .CargoTop | .CargoArchives | .CargoIndex
+            | .CargoSources | .CargoCrates | .CargoUnpacked | .GoTop | .GoResults => tool_room(room, e),
+    }
+}
+
+/// `behind` when `yes`, and otherwise the answer that nobody's tool put it there.
+priv fn when(yes: bool, behind: Room) -> Option<Room> { if yes { .Some(behind) } else { .None } }
+
+/// The room at the top of the known place at `path`, which starts from the home folder.
+priv fn top_room(path: str) -> Room {
+    for (known, room) in [(NPM_CACHE, Room.NpmTop), (BUN_CACHE, .BunTop), (YARN_CACHE, .YarnTop), (YARN_BERRY_CACHE, .YarnZips), (PNPM_CACHE, .PnpmTop), (UV_CACHE, .UvTop), (PIP_CACHE, .PipTop), (CARGO_REGISTRY, .CargoTop), (GO_BUILD_CACHE, .GoTop)] {
+        if path == known { return room }
+    }
+    if !is_app_cache(path) { return .Any }
+    if path.ends_with("/CachedData") { .CodeTop } else if path.ends_with("/Cache") { .WebTop } else { .SongTop }
+}
+
+/// Whether the bytes of `name` from `from` up to `to` are all digits, or with `letters` also a to f. Looks at
+/// single bytes, so a letter with an accent on the edge is simply not a digit.
+priv fn is_number_at(name: str, from: u64, to: u64, letters: bool) -> bool {
+    for i in from..to {
+        let c = name.byte(i)
+        if !(c >= '0' && c <= '9') && !(letters && c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+/// Whether every character of `name` is a digit, or with `letters` also one of a to f.
+priv fn is_number(name: str, letters: bool) -> bool { is_number_at(name, 0, name.len(), letters) }
+
+/// Whether `name` is `start` followed by a number.
+priv fn is_versioned(name: str, start: str) -> bool { name.starts_with(start) && name.len() > start.len() && is_number_at(name, start.len(), name.len(), false) }

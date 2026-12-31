@@ -48,7 +48,7 @@ pub fn Receipt.to_json_line(receipt: Receipt) -> str { harmless_json(std.json.en
 priv fn plan_folder(home: str) -> str { "${ichor_folder(home)}/plans" }
 
 /// Saves `batch`, frozen from the judged `report`, as a plan only the person can read.
-pub fn save_plan(report: Report, batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> SavedPlan needs { std.sys.Fs } fails { std.sys.IoError } {
+pub fn save_plan(report: Report, batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> SavedPlan needs { std.sys.Fs, std.tasks.Tasks } fails { std.sys.IoError } {
     let plan = SavedPlan {
         schema_version: PLAN_VERSION,
         id: "",
@@ -59,7 +59,7 @@ pub fn save_plan(report: Report, batch: Vec<FrozenItem>, now: std.time.Timestamp
         expires: std.time.format_rfc3339(std.time.Timestamp { ns: now.ns + PLAN_MINUTES * 60 * 1_000_000_000 }),
         complete: report.complete,
         bytes: only(report, false).measured_bytes,
-        items: [PlannedItem { item: f.item.clone(), consequence: consequence(f.item.kind), fingerprint: fingerprint(f.seen) } for f in batch],
+        items: [PlannedItem { item: f.item.clone(), consequence: consequence(f.item.kind), fingerprint: fingerprint(f.picture) } for f in batch],
         left_alone: only(report, true).items,
         issues: [Finding { path: i.path.clone(), reason: i.reason.clone() } for i in report.issues],
     }
@@ -114,28 +114,34 @@ priv fn look_up(planned: PlannedItem, root: str, now: std.time.Timestamp, home: 
     let old = planned.item
     let target = std.path.normalize(std.path.join(root, old.path))
     let within = std.path.join(root, old.path.split("/")[0])
-    let found = (try look_again(old, root, within, [])).ok()
-    let marked = FrozenItem { item: old.clone(), root: root.clone(), within, target, seen: [] }
+    let marked = FrozenItem { item: old.clone(), root: root.clone(), within, target, picture: no_picture() }
     marked.item.left_alone = .Some("ichor can't tell what it is any more")
-    let .Some(report) = found else { return marked }
-    report.judge(now, home)
-    for item in report.items {
+    let looked = try { look_again(old, root, marked.within, [])? } catch { std.sys.IoError { .. } | NotDirectory { .. } => return marked }
+    looked.report.judge(now, home)
+    for item in looked.report.items {
         if item.path != old.path || item.kind != old.kind { continue }
         marked.item = item.clone()
         if item.left_alone is .Some(_) { return marked }
         marked.item.left_alone = .Some("changed since the plan was made")
-        let frozen = freeze_item(report, item) ?? return marked
-        if fingerprint(frozen.seen) != planned.fingerprint { return marked }
-        frozen.within = marked.within.clone()
-        return frozen
+        let .Some(picture) = looked.pictures.remove(marked.target) else { return marked }
+        if fingerprint(picture) != planned.fingerprint { return marked }
+        marked.item.left_alone = .None
+        marked.picture = move picture
+        return marked
     }
     marked
 }
 
-/// A checksum over everything in `seen`.
-priv fn fingerprint(seen: Vec<Seen>) -> str {
-    let text = ""
-    for s in seen { text.push("${s.path}\u{0}${s.kind} ${s.dev} ${s.inode} ${s.len} ${s.names} ${s.modified} ${s.changed}\n") }
+/// A checksum over everything in `picture`.
+priv fn fingerprint(picture: Picture) -> str needs { std.tasks.Tasks } {
+    // One checksum for each folder first, so that several can be worked out at once.
+    let sums = std.tasks.par_map_dynamic(picture.folders, 64, { seen => checksum("${seen.folder}\u{0}${std.text.join(["${line_for(t)}" for t in in_name_order(seen.things)], "\n")}") })
+    checksum("${line_for(picture.itself)}\n${std.text.join(sums, "\n")}")
+}
+
+priv fn line_for(t: Thing) -> str { "${t.name}\u{0}${t.kind} ${t.dev} ${t.inode} ${t.len} ${t.names} ${t.modified.ns} ${t.changed.ns}" }
+
+priv fn checksum(text: str) -> str {
     let hex = ""
     for byte in std.crypto.sha256(text) { std.text.push_hex_u64(mut hex, byte.to_u64(), 2) }
     hex

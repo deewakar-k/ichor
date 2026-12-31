@@ -1,17 +1,17 @@
 /// The fast way of reading a folder must say exactly what the slow way says. On a real disk.
 namespace ichor.trash
 
-/// Everything in `shelf`, one line each, in name order.
+/// Everything in `shelf`, one line each, in name order, after a line about the folder itself.
 priv fn told(shelf: ichor.Shelf) -> str {
     let lines = ["$t" for t in shelf.things]
     std.sort.sort_by_key(mut lines) { l => l.clone() }
-    "${shelf.odd} ${shelf.trouble.len()}\n${std.text.join(lines, "\n")}"
+    "${shelf.odd} ${shelf.trouble.len()} ${shelf.dev} ${shelf.inode} ${shelf.modified.ns} ${shelf.changed.ns}\n${std.text.join(lines, "\n")}"
 }
 
 /// What both ways say about `dir`. Fails the test when they differ.
-priv fn same(dir: str) -> str needs { Kernel, std.sys.Fs } fails { std.sys.IoError } {
+priv fn same(dir: str) -> str needs { Kernel, std.sys.Fs } fails { std.sys.IoError, ichor.NotDirectory } {
     let slow = provide { ichor.OneByOne } { told(ichor.Shelves.read(dir)?) }
-    let fast = told((try read_bulk(dir)).ok() ?? ichor.Shelf { things: [], trouble: [], odd: true })
+    let fast = if (try read_bulk(dir)).ok() is .Some(shelf) { told(shelf) } else { "nothing" }
     if slow == fast { slow } else { "slow:\n$slow\nfast:\n$fast" }
 }
 
@@ -29,10 +29,13 @@ test "both ways agree on files, folders, links, odd dates, long names and names 
         std.sys.Fs.symlink("/nowhere", "$top/broken")?
         std.sys.Fs.link_os(std.path.OsPath.from_str("$top/file"), std.path.OsPath.from_str("$top/folder/second name"))?
         std.sys.Fs.set_times("$top/empty", .Omit, .At { value: std.time.Timestamp { ns: 1_234_567_890_123_456_789 } })?
+        std.sys.Fs.set_times("$top/folder", .Omit, .At { value: std.time.Timestamp { ns: 987_654_321_000_000_001 } })?
         let said = same(top)?
-        assert !said.starts_with("slow:") && said.starts_with("false 0\n") && said.lines().len() == 8
+        assert !said.starts_with("slow:") && said.starts_with("false 0 ") && said.lines().len() == 8
         assert said.contains("names: 2") && said.contains("1234567890123456789")
-        assert !same("$top/folder")?.starts_with("slow:") && same("$top/folder/inner")? == "false 0\n"
+        assert !same("$top/folder")?.starts_with("slow:") && same("$top/folder")?.contains(" 987654321000000001 ")
+        let inner = std.sys.Fs.stat("$top/folder/inner")?
+        assert same("$top/folder/inner")? == "false 0 ${inner.dev} ${inner.inode} ${inner.modified.ns} ${inner.changed.ns}\n"
     }
 }
 
@@ -40,7 +43,8 @@ test "both ways agree on a folder far too big for one answer" {
     provide { std.sys.Host, Kernel } {
         let work = std.r#test.TempDir.with_prefix("ichor-bulk")?
         defer std.r#test.TempDir.close_quiet(move work)
-        for i in 0..3000u64 { std.sys.write_text("${work.path()}/file-number-$i", "$i")? }
+        // Mostly links, because every file written here is flushed to the disk, which takes long.
+        for i in 0..3000u64 { if i % 60 == 0 { std.sys.write_text("${work.path()}/file-number-$i", "$i")? } else { std.sys.Fs.symlink("$i", "${work.path()}/file-number-$i")? } }
         let said = same(work.path())?
         assert !said.starts_with("slow:") && said.lines().len() == 3001
     }
@@ -60,7 +64,12 @@ test "anything unusual goes the slow way, and a link is never opened" {
         assert (try read_bulk("$top/real")).ok() is .None
         provide { InBulk } {
             assert ichor.Shelves.read("$top/real")?.things[0].modified.ns == -5_000_000_000
-            assert (try ichor.Shelves.read("$top/gone")).ok() is .None
+            for path in ["$top/link", "$top/real/file"] {
+                let answer = try { let _ = ichor.Shelves.read(path)?; "read" } catch { ichor.NotDirectory { kind } => "a $kind", std.sys.IoError { .. } => "trouble" }
+                assert answer == (if path.ends_with("link") { "a symlink" } else { "a file" })
+            }
+            let gone = try { let _ = ichor.Shelves.read("$top/gone")?; "read" } catch { ichor.NotDirectory { .. } => "not a folder", std.sys.IoError { kind, .. } => ichor.in_words(kind) }
+            assert gone == "no such file or directory"
         }
     }
 }

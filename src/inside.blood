@@ -14,28 +14,108 @@ const TOOL_NAMES: [str; 12] = [
     ".pnpm", ".pnpm-workspace-state-v1.json", ".vite", ".vite-temp", ".prisma", ".DS_Store",
 ]
 
-/// Everything in `modules` that may be the person's own, in path order. `marked` are the suspicious
-/// names already seen while measuring it.
-priv fn find_strays(modules: str, marked: Vec<str>, lockfiles: Vec<str>, lockfile_folder: str) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
-    for entry in real_folder(modules)?.entries {
-        let path = std.path.join(modules, entry.name)
-        if is_tool_name(entry.name) { continue }
-        if entry.kind == .Dir && entry.name.starts_with("@") {
+/// What was seen of one installed package, at any depth. Two of these with the same `path` are parts of one.
+priv struct Package {
+    path: str,
+    /// Whether a file called package.json is in it.
+    manifest: bool,
+    /// Whether it has a `node_modules` of its own.
+    nested: bool,
+    /// When its first file arrived, and when its last one was written. See `find_edits`.
+    first: i64,
+    last: i64,
+}
+
+/// Whether nothing in it was seen, because it is empty or couldn't be listed.
+priv fn is_unseen(p: Package) -> bool { !p.manifest && !p.nested && p.first == std.i64.MAX }
+
+/// The package at `path` before anything in it was seen.
+priv fn unseen_package(path: str) -> Package { Package { path: path.clone(), manifest: false, nested: false, first: std.i64.MAX, last: std.i64.MIN } }
+
+/// The room behind `e` in a `node_modules`. Nobody's own things are found by room here: see `find_strays`.
+priv fn modules_room(room: Room, e: std.sys.DirEntry) -> Room {
+    match room {
+        .ModulesTop | .Shelf => {
             // `@babel` is a shelf of packages, not a package.
-            try {
-                for inner in real_folder(path)?.entries { check_package(std.path.join(path, inner.name), inner, mut strays) }
-            } catch {
-                std.sys.IoError { .. } | NotDirectory { .. } => strays.push(Stray { path: path.clone(), reason: "couldn't look inside" }),
-            }
-        } else {
-            check_package(path, entry, mut strays)
+            if e.name.starts_with("@") { return if room == .ModulesTop { .ScopeTop } else { .Scope } }
+            // pnpm keeps each package in a folder of its own, one level further down.
+            if e.name == ".pnpm" { return .PnpmFolder }
+            if e.name.starts_with(".") { .Any } else { .PackageTop }
+        },
+        .ScopeTop | .Scope => .PackageTop,
+        .PnpmFolder => .PnpmHolder,
+        .PnpmHolder => if e.name == "node_modules" { .Shelf } else { .Any },
+        // Packages nested inside this one have their own shelf.
+        _ => if e.name == "node_modules" { .Shelf } else { .PackageInside },
+    }
+}
+
+/// Notes what `shelf`, which is what the folder at `spot` in a `node_modules` holds, says about packages.
+priv fn note_packages(spot: Spot, shelf: Shelf, mut tally: Tally) {
+    if spot.room == .ModulesTop || spot.room == .ScopeTop {
+        for e in names_on(shelf) {
+            if e.name == ".DS_Store" || is_marked(e.name) || (spot.room == .ModulesTop && (is_tool_name(e.name) || (e.kind == .Dir && e.name.starts_with("@")))) { continue }
+            let path = std.path.join(spot.folder, e.name)
+            // A link is fine because only the link itself would move, never what it points to.
+            if e.kind == .File { tally.strays.push(path) } else if e.kind == .Dir { tally.expected.push(path) }
         }
     }
+    if spot.room != .PackageTop && spot.room != .PackageInside { return }
+    let package = unseen_package(spot.folder[0..spot.package].clone())
+    for thing in shelf.things {
+        if thing.kind == .File {
+            package.first = std.num.min(package.first, thing.changed.ns)
+            // Both dates must be late. A changed permission moves only one of them, and
+            // unpacking an old file moves only the other.
+            package.last = std.num.max(package.last, std.num.min(thing.changed.ns, thing.modified.ns))
+        }
+        if spot.room == .PackageTop {
+            if thing.kind == .File && thing.name == "package.json" { package.manifest = true }
+            if thing.kind == .Dir && thing.name == "node_modules" { package.nested = true }
+        }
+    }
+    let last = tally.packages.len()
+    if last > 0 && tally.packages[last - 1].path == package.path { join_package(mut tally.packages[last - 1], package) } else { tally.packages.push(move package) }
+}
+
+priv fn join_package(mut package: Package, other: Package) {
+    package.manifest = package.manifest || other.manifest
+    package.nested = package.nested || other.nested
+    package.first = std.num.min(package.first, other.first)
+    package.last = std.num.max(package.last, other.last)
+}
+
+/// Every package in `tally` once, in path order, so that one always comes before the packages inside it.
+priv fn packages_in(tally: Tally) -> Vec<Package> {
+    let parts = tally.packages.clone()
+    std.sort.sort_by_key(mut parts) { p => p.path.clone() }
+    let whole: Vec<Package> = []
+    for part in parts {
+        let last = whole.len()
+        if last > 0 && whole[last - 1].path == part.path { join_package(mut whole[last - 1], part) } else { whole.push(part.clone()) }
+    }
+    whole
+}
+
+/// The packages in the `node_modules` at `shelf`, or none when it can't be read.
+priv fn packages_on(shelf: str) -> Vec<Package> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+    try { packages_in(measured(shelf, .Shelf, false)?) } catch { std.sys.IoError { .. } | NotDirectory { .. } => [] }
+}
+
+/// Everything in the `node_modules` that `tally` measured that may be the person's own, in path order.
+priv fn find_strays(tally: Tally, proof: Proof) -> Vec<Stray> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+    let modules = tally.top
+    let strays = [marked_stray(path) for path in tally.size.marked]
+    for path in tally.strays { strays.push(Stray { path: path.clone(), reason: "a loose file" }) }
+    for u in tally.size.unmeasured { if is_scope(modules, u.path) && u.reason != OTHER_DRIVE && u.reason != ODD_NAME { strays.push(Stray { path: u.path.clone(), reason: "couldn't look inside" }) } }
+    let packages = packages_in(tally)
+    let proven: Set<str> = Set.new()
+    for p in packages { if p.manifest { let _ = proven.insert(p.path.clone()) } }
+    for path in tally.expected { if !proven.contains(path) && manifest_kind(path) != .Some(.File) { strays.push(Stray { path: path.clone(), reason: "not an installed package" }) } }
     add_saved_in_git(modules, mut strays)
-    for path in find_edits(modules)? { strays.push(Stray { path: path.clone(), reason: "changed after it was installed" }) }
+    for path in find_edits(packages) { strays.push(Stray { path: path.clone(), reason: "changed after it was installed" }) }
     try {
-        for path in unlisted_packages(modules, listed_packages(lockfile_folder, lockfiles)?) { strays.push(Stray { path: path.clone(), reason: "your lockfile doesn't list it" }) }
+        for path in unlisted_packages(modules, packages, listed_packages(proof.folder, proof.lockfiles)?) { strays.push(Stray { path: path.clone(), reason: "your lockfile doesn't list it" }) }
     } catch {
         Doubt { reason } => strays.push(Stray { path: modules.clone(), reason: reason.clone() }),
     }
@@ -43,26 +123,21 @@ priv fn find_strays(modules: str, marked: Vec<str>, lockfiles: Vec<str>, lockfil
     strays
 }
 
+/// Whether `path` is a folder like `@babel` directly in `modules`.
+priv fn is_scope(modules: str, path: str) -> bool { (std.path.parent(path) ?? "") == modules && (std.path.file_name(path) ?? "").starts_with("@") }
+
+/// What stands at `package.json` in `package`, for the rare one where the walk didn't see a plain file.
+priv fn manifest_kind(package: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } { kind_beside(package, "package.json") catch { Doubt { .. } => .None } }
+
+/// The stray for a path that is suspicious by its name alone. See `is_marked`.
+priv fn marked_stray(path: str) -> Stray { Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } }
+
 /// Adds the files in `modules` that git is keeping. Not being able to tell counts as a stray too.
 priv fn add_saved_in_git(modules: str, mut strays: Vec<Stray>) needs { std.sys.Fs } {
     try {
         for path in saved_in_git(modules)? { strays.push(Stray { path: std.path.normalize(std.path.join(modules, path)), reason: "saved in git" }) }
     } catch {
         Doubt { reason } => strays.push(Stray { path: modules.clone(), reason: reason.clone() }),
-    }
-}
-
-/// Adds the entry at `path` to `strays` unless it is an installed package or a link to one. A link
-/// is fine because only the link itself would move, never what it points to.
-priv fn check_package(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) needs { std.sys.Fs } {
-    if entry.name == ".DS_Store" || is_marked(entry.name) { return }
-    match entry.kind {
-        .Symlink | .Other => {},
-        .File => strays.push(Stray { path: path.clone(), reason: "a loose file" }),
-        .Dir => {
-            let manifest = kind_beside(path, "package.json") catch { Doubt { .. } => .None }
-            if manifest != .Some(.File) { strays.push(Stray { path: path.clone(), reason: "not an installed package" }) }
-        },
     }
 }
 

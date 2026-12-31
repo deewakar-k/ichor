@@ -38,38 +38,12 @@ priv fn why_shown(path: str) -> Option<str> {
     .None
 }
 
-priv fn add_shown(mut report: Report, home: str, known: Known) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
-    let path = known.path
-    let place = std.path.join(home, path)
-    try {
-        if why_closed(place, home)? is .Some(reason) {
-            report.protected.push(Finding { path: path.clone(), reason })
-            return
-        }
-        let size = tree_size(place)?
-        let complete = size.unmeasured.is_empty()
-        // Names inside can be private, so not even one that couldn't be read is told.
-        if !complete { report.issues.push(Finding { path: path.clone(), reason: "part of it couldn't be read" }) }
-        report.items.push(ReportItem {
-            kind: known.kind.clone(),
-            path: path.clone(),
-            owner: known.owner.clone(),
-            last_changed: if complete { .Some(std.time.format_rfc3339(size.changed)) } else { .None },
-            bytes: size.bytes,
-            complete,
-            contents: size.contents,
-            evidence: [],
-            restore_command: "",
-            restore_folder: "",
-            strays: [],
-            contents_checked: false,
-        })
-    } catch {
-        std.sys.IoError { kind: trouble, .. } => {
-            if trouble != .NotFound { report.issues.push(Finding { path: path.clone(), reason: in_words(trouble) }) }
-        },
-        NotDirectory { kind: found } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $found" }),
-    }
+/// Adds the place `known`, which was measured. Names inside can be private, so not even one that couldn't be
+/// read is told.
+priv fn add_shown(mut report: Report, known: Known, tally: Tally) {
+    let item = known_item(known, "", tally, [])
+    if !item.complete { report.issues.push(Finding { path: known.path.clone(), reason: "part of it couldn't be read" }) }
+    report.items.push(item)
 }
 
 const INSTALLERS: str = "installers"

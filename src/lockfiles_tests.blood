@@ -49,8 +49,8 @@ test "an empty project has an empty list, which is not doubt" {
     for (name, text) in cases { provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } { assert listed(name, text) == "" } }
 }
 
-priv fn unlisted() -> str needs { std.sys.Fs } fails { Doubt } {
-    let found = unlisted_packages(MODULES, listed_packages("/code/app", ["package-lock.json"])?)
+priv fn unlisted() -> str needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { Doubt, std.sys.IoError, NotDirectory } {
+    let found = unlisted_packages(MODULES, packages_in(measured(MODULES, .ModulesTop, false)?), listed_packages("/code/app", ["package-lock.json"])?)
     std.text.join([std.path.relative(MODULES, p) for p in found], " ")
 }
 
@@ -126,7 +126,7 @@ test "a package the lockfile doesn't list is yours until proven otherwise" {
 
 /// Finds one socket inside the dependency folder.
 priv layer SocketInside: Shelves needs { std.sys.Fs } {
-    fn read(dir: str) -> Shelf fails { std.sys.IoError } {
+    fn read(dir: str) -> Shelf fails { std.sys.IoError, NotDirectory } {
         let shelf = provide { OneByOne } { Shelves.read(dir)? }
         let zero = std.time.Timestamp { ns: 0 }
         if dir == "/code/app/node_modules" { shelf.things.push(Thing { name: "odd.sock", kind: .Other, len: 0, names: 0, dev: 0, inode: 9, modified: zero, changed: zero }) }

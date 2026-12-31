@@ -1,0 +1,129 @@
+/// Looks at many folders with several workers at once. Everything ichor looks at shares one crew, so nobody
+/// waits for one cache to be done, or for the slowest folder in it, before going on with the next.
+namespace ichor
+
+/// How many folders are looked at at the same time. Fewer would leave the disk waiting, and more get in each
+/// other's way inside macOS: measured on a Mac with ten cores, where eight was fastest.
+const WORKERS: u64 = 8
+
+/// Something a worker can do. Most of these lead to more.
+priv enum Errand {
+    /// Go to the known place with this number, check what is there, and start measuring it.
+    Visit { number: u64 },
+    /// Look for projects in `folder`, and for proof of what they hold as far up as `within`.
+    Search { folder: str, within: str, dev: u64 },
+    /// Add up one folder of something that is being measured.
+    Measure { spot: Spot },
+}
+
+/// What every worker has to know.
+priv struct Tour {
+    home: str,
+    known: Vec<Known>,
+    /// Folders that only ichor itself has just changed.
+    ours: Vec<Touched>,
+    /// Whether to keep a picture of everything that is measured, to compare a later look with.
+    keep: bool,
+}
+
+/// What workers bring back. Nobody knows who found what, or when, so the order here means nothing.
+priv struct Finds {
+    arrivals: Vec<Arrival>,
+    sightings: Vec<Sighting>,
+    protected: Vec<ProtectedFolder>,
+    unsearched: Vec<Unmeasured>,
+    changes: Vec<Change>,
+    /// While they work, a worker's share of each measured folder. In the end one whole tally for each.
+    tallies: Vec<Tally>,
+    /// Where in `tallies` each measured folder is. Filled at the end.
+    places: Map<str, u64>,
+}
+
+priv fn no_finds() -> Finds { Finds { arrivals: [], sightings: [], protected: [], unsearched: [], changes: [], tallies: [], places: Map.new() } }
+
+/// Does everything in `first`, and everything that leads to. `early` is what was found before that.
+priv fn send_out(tour: Tour, move first: Vec<Errand>, move early: Finds) -> Finds needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+    if first.is_empty() { return put_together([move early]) }
+    // Errands on offer, in handfuls. A handful is open until all it led to is done, or on offer again.
+    let offers = std.sync.Channel.unbounded<Vec<Errand>>()
+    let open = std.sync.Atomic.new(first.len())
+    // Workers without errands. All of them at first, even the ones that are still on their way.
+    let hungry = std.sync.Atomic.new(WORKERS)
+    for errand in move first { offer(offers, [move errand]) }
+    let shares = std.tasks.run_workers(WORKERS, { _ =>
+        let finds = no_finds()
+        loop {
+            let todo = offers.recv() catch { std.sync.ChannelClosed { .. } => break }
+            let _ = hungry.fetch_sub(1, .AcqRel)
+            loop {
+                // The newest one first keeps a worker in one part of the disk, where macOS answers faster.
+                let errand = todo.pop() ?? break
+                run_errand(tour, errand, mut todo, mut finds)
+                if todo.len() > 1 && hungry.load(.Acquire) > offers.len() {
+                    let _ = open.fetch_add(1, .AcqRel)
+                    offer(offers, older_half(mut todo))
+                }
+            }
+            let _ = hungry.fetch_add(1, .AcqRel)
+            if open.fetch_sub(1, .AcqRel) == 1 { offers.close() }
+        }
+        finds
+    })
+    std.sync.Channel.release(move offers)
+    shares.push(move early)
+    put_together(move shares)
+}
+
+/// Offers `errands` to whoever is free. Losing them would make every number silently too small, so ichor
+/// would rather stop.
+priv fn offer(offers: std.sync.Channel<Vec<Errand>>, move errands: Vec<Errand>) {
+    let taken = offers.send(move errands).is_ok()
+    assert taken
+}
+
+priv fn run_errand(tour: Tour, errand: Errand, mut todo: Vec<Errand>, mut finds: Finds) needs { std.sys.Fs, Shelves } {
+    match errand {
+        .Visit { number } => visit(tour, number, mut todo, mut finds),
+        .Search { folder, within, dev } => search(tour, folder, within, dev, mut todo, mut finds),
+        .Measure { spot } => measure(spot, tour.keep, mut todo, mut finds),
+    }
+}
+
+/// Takes the older half out of `todo`. The oldest errands are the ones with the most below them.
+priv fn older_half(mut todo: Vec<Errand>) -> Vec<Errand> {
+    let all = std.mem.take(mut todo)
+    let half = all.len() / 2
+    let old: Vec<Errand> = []
+    let i: u64 = 0
+    for errand in move all {
+        if i < half { old.push(move errand) } else { todo.push(move errand) }
+        i += 1
+    }
+    old
+}
+
+/// Adds up the workers' shares.
+priv fn put_together(move shares: Vec<Finds>) -> Finds needs { std.tasks.Tasks } {
+    let all = no_finds()
+    for share in move shares {
+        let Finds { arrivals, sightings, protected, unsearched, changes, tallies, .. } = move share
+        std.Vec.append_move(mut all.arrivals, move arrivals)
+        std.Vec.append_move(mut all.sightings, move sightings)
+        std.Vec.append_move(mut all.protected, move protected)
+        std.Vec.append_move(mut all.unsearched, move unsearched)
+        std.Vec.append_move(mut all.changes, move changes)
+        for tally in move tallies {
+            if all.places.lookup_str(tally.top) is .Some(at) { join_tally(mut all.tallies[at], move tally) } else {
+                all.places.insert(tally.top.clone(), all.tallies.len())
+                all.tallies.push(move tally)
+            }
+        }
+    }
+    // Hundreds of thousands of files can have a second name, so this is shared out as well.
+    let counted = std.tasks.par_map_dynamic(all.tallies, 1, { tally => count_names(tally.named) })
+    for i in 0..counted.len() { settle_tally(mut all.tallies[i], counted[i]) }
+    all
+}
+
+/// The tally of the folder at `top`, or `None` when it wasn't measured.
+priv fn tally_at(finds: Finds, top: str) -> Option<view Tally> from { finds } { finds.tallies.get_view(finds.places.lookup_str(top) ?? std.u64.MAX) }

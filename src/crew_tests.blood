@@ -1,0 +1,91 @@
+/// Several workers have to find exactly what one would, every time.
+namespace ichor
+
+/// A tree with a wide folder, a deep one and many small ones, below `/code/app/node_modules`. Holds one file
+/// of three bytes in every folder, and answers how many folders that are.
+priv fn make_bushy_tree() -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folders: Vec<str> = []
+    for i in 0..150u64 { folders.push("wide/f$i") }
+    let deep = "deep"
+    for i in 0..60u64 {
+        deep.push("/d$i")
+        folders.push(deep.clone())
+    }
+    for a in 0..12u64 { for b in 0..12u64 { folders.push("p$a/lib/q$b") } }
+    for f in folders {
+        std.sys.Fs.make_dir_all("$MODULES/$f")?
+        std.sys.write_text("$MODULES/$f/x", "abc")?
+    }
+    folders.len()
+}
+
+test "every folder is looked at once, in a wide tree, a deep one and a bushy one" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+        let count = make_bushy_tree()?
+        for _ in 0..10u64 {
+            let size = tree_size(MODULES)?
+            // `wide`, `deep`, the `p`s and their `lib`s hold no file themselves.
+            assert size.contents == Contents { files: count, folders: count + 2 + 24 } && size.bytes == count * 3 && size.unmeasured.is_empty()
+        }
+    }
+}
+
+/// The folders `left` and `right` can only be read while the other one is being read as well.
+priv layer Together(move both: std.sync.Latch): Shelves needs { std.sys.Fs } {
+    fn read(dir: str) -> Shelf fails { std.sys.IoError, NotDirectory } {
+        if dir.ends_with("/left") || dir.ends_with("/right") {
+            both.count_down()
+            if !both.wait_timeout(std.time.seconds(20)) { fail std.sys.io(.Denied, dir) }
+        }
+        provide { OneByOne } { Shelves.read(dir)? }
+    }
+}
+
+test "a worker with more than one folder to do shares them with one that has none" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+        // One worker finds both, so it has to give one of them away.
+        for name in ["left", "right"] {
+            std.sys.Fs.make_dir_all("/scan/middle/$name")?
+            std.sys.write_text("/scan/middle/$name/x", "abc")?
+        }
+        provide { Together(std.sync.Latch.new(2)) } { assert tree_outcome("/scan") == "measured 6" }
+    }
+}
+
+/// Sends every worker through the same home folder, with something for each of them to trip over.
+priv fn make_varied_home() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = make_bushy_tree()?
+    std.sys.Fs.rename("/code", "/Users/me/code")?
+    std.sys.write_text("/Users/me/code/app/package.json", "{}")?
+    std.sys.write_text("/Users/me/code/app/package-lock.json", "{\"packages\":{\"node_modules/p1\":{}}}")?
+    for i in 0..9u64 {
+        std.sys.Fs.make_dir_all("/Users/me/code/app/node_modules/p$i/locked")?
+        std.sys.write_text("/Users/me/code/app/node_modules/p$i/.env", "x")?
+        std.sys.Fs.make_dir_all("/Users/me/code/photos$i/node_modules")?
+        std.sys.Fs.make_dir_all("/Users/me/.npm/_cacache/index-v5/a$i/locked")?
+        std.sys.write_text("/Users/me/.npm/_cacache/index-v5/a$i/note$i", "x")?
+        make_named("x$i")?
+    }
+    std.sys.Fs.make_dir_all("/Users/me/.npm/_cacache/content-v2")?
+}
+
+test "the report never depends on which worker was faster" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+        std.sys.Fs.make_dir_all("/Users/me")?
+        make_varied_home()?
+        provide { LockedInReport, OneByOne } {
+            let first = report_on_home("/Users/me", Reach { deep: true, everything: true, only: [], excluded: [] })?
+            assert first.items.len() == 11 && first.issues.len() == 18 && first.protected.len() == 9 && first.items[0].strays.len() > 9
+            for _ in 0..25u64 { assert report_on_home("/Users/me", Reach { deep: true, everything: true, only: [], excluded: [] })?.to_json_line() == first.to_json_line() }
+        }
+    }
+}
+
+test "with nothing to look at, nobody waits" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+        let finds = send_out(Tour { home: "/Users/me", known: [], ours: [], keep: false }, [], no_finds())
+        assert finds.tallies.is_empty() && finds.arrivals.is_empty()
+        std.sys.Fs.make_dir_all("/Users/me")?
+        assert report_on_home("/Users/me", Reach { deep: false, everything: false, only: ["npm"], excluded: ["npm"] })?.items.is_empty()
+    }
+}

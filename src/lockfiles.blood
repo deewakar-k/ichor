@@ -126,35 +126,45 @@ priv fn bun_names(text: str) -> Option<Vec<str>> {
     .None
 }
 
-/// Paths of installed packages in `modules` whose names are not in `listed`.
-priv fn unlisted_packages(modules: str, listed: Set<str>) -> Vec<str> needs { std.sys.Fs } {
+/// Paths of the ones among `packages`, which are all in `modules` and in path order, whose names are not in
+/// `listed`. Packages inside a listed one count too, except where it says it was published with them, because
+/// few lockfiles mention those.
+priv fn unlisted_packages(modules: str, packages: Vec<Package>, listed: Set<str>) -> Vec<str> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     let unlisted: Vec<str> = []
-    let shelves: Vec<str> = [modules.clone()]
-    loop {
-        let shelf = shelves.pop() ?? break
-        for name in folders_in(shelf) {
-            let path = std.path.join(shelf, name)
-            if name.starts_with("@") {
-                for inner in folders_in(path) { check_listed("$name/$inner", std.path.join(path, inner), listed, mut shelves, mut unlisted) }
-            } else if name == ".pnpm" {
-                for inner in folders_in(path) { shelves.push("$path/$inner/node_modules") }
-            } else if !name.starts_with(".") {
-                check_listed(name, path, listed, mut shelves, mut unlisted)
-            }
+    let shelves: Set<str> = Set.new()
+    let _ = shelves.insert(modules.clone())
+    for p in packages {
+        let (shelf, name) = shelf_and_name(p.path)
+        // A `node_modules` anywhere else in a package is just some of its files.
+        if !counts(shelf, shelves) || (!p.manifest && manifest_kind(p.path) is .None) { continue }
+        if !listed.contains(name) {
+            unlisted.push(p.path.clone())
+        } else if (p.nested || is_unseen(p)) && !carries_others(p.path) {
+            let nested = "${p.path}/node_modules"
+            // The walk can't get past a package that can't be listed, but this folder's name is known.
+            if is_unseen(p) { std.Vec.append_move(mut unlisted, unlisted_packages(nested, packages_on(nested), listed)) } else { let _ = shelves.insert(nested) }
         }
     }
-    unlisted.sort()
     unlisted
 }
 
-/// Adds the package at `path` to `unlisted` unless `listed` has its name. Then queues the packages
-/// installed inside it, except ones it says it was published with, which few lockfiles mention.
-priv fn check_listed(name: str, path: str, listed: Set<str>, mut shelves: Vec<str>, mut unlisted: Vec<str>) needs { std.sys.Fs } {
-    if (kind_beside(path, "package.json") catch { Doubt { .. } => .None }) is .None { return }
-    if !listed.contains(name) {
-        unlisted.push(path.clone())
-    } else if !carries_others(path) {
-        shelves.push("$path/node_modules")
+/// The `node_modules` that holds the package at `path`, and the package's name, like `react` or `@babel/core`.
+priv fn shelf_and_name(path: str) -> (str, str) {
+    let name = std.path.file_name(path) ?? ""
+    let above = std.path.parent(path) ?? ""
+    let scope = std.path.file_name(above) ?? ""
+    if scope.starts_with("@") { (std.path.parent(above) ?? "", "$scope/$name") } else { (above, name) }
+}
+
+/// Whether the packages in the `node_modules` at `shelf` have to be listed: it is one of `shelves`, or a
+/// folder that pnpm made in one, like `.pnpm/react@19.0.0/node_modules`.
+priv fn counts(shelf: str, shelves: Set<str>) -> bool {
+    let at = shelf.clone()
+    loop {
+        if shelves.contains(at) { return true }
+        let folder = std.path.parent(std.path.parent(at) ?? "") ?? ""
+        if (std.path.file_name(at) ?? "") != "node_modules" || (std.path.file_name(folder) ?? "") != ".pnpm" { return false }
+        at = std.path.parent(folder) ?? ""
     }
 }
 

@@ -129,3 +129,27 @@ test "scan and clean always agree on the number" {
         assert say("scan --verbose", "")?.1.ends_with(closing) && say("clean --verbose", "n\n")?.1.contains("\n\n16 bytes can be cleaned - 3 items - <0.1s\n") && !say("clean --verbose", "n\n")?.1.contains("left alone")
     }
 }
+
+/// Counts how often one folder deep in npm's cache, and one in a project's packages, are read.
+priv layer CountsLooks(move cache: std.sync.Shared<std.sync.Atomic<u64>>, move project: std.sync.Shared<std.sync.Atomic<u64>>): ichor.Shelves needs { std.sys.Fs } {
+    fn read(dir: str) -> ichor.Shelf fails { std.sys.IoError, ichor.NotDirectory } {
+        if dir == "$CACHE/index-v5/bb/1e" { let _ = cache.with { n => n.fetch_add(1, .AcqRel) } }
+        if dir == "$APP/react" { let _ = project.with { n => n.fetch_add(1, .AcqRel) } }
+        provide { ichor.OneByOne } { ichor.Shelves.read(dir)? }
+    }
+}
+
+test "clean looks at everything once before the question, and once more after the yes" {
+    for (command, typed, looks) in [("scan", "", 1u64), ("clean", "n\n", 1), ("clean", "y\n", 2), ("plan", "", 1)] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+            add_mixed_home()?
+            let cache = std.sync.Shared.new_atomic<u64>(0)
+            defer std.sync.Shared.release_atomic(move cache)
+            let project = std.sync.Shared.new_atomic<u64>(0)
+            defer std.sync.Shared.release_atomic(move project)
+            provide { CountsLooks(cache.share(), project.share()) } { let _ = say(command, typed)? }
+            assert cache.with({ n => n.load(.Acquire) }) == looks && project.with({ n => n.load(.Acquire) }) == looks
+            assert std.sys.Fs.exists(APP)? == (typed != "y\n")
+        }
+    }
+}

@@ -28,119 +28,198 @@ pub struct TreeSize {
     /// The newest change to anything that was measured.
     pub changed: std.time.Timestamp,
     pub contents: Contents,
-    /// Paths whose name alone is suspicious in a dependency folder. See `is_marked`.
+    /// Paths whose name alone is suspicious in a dependency folder, in path order. See `is_marked`.
     pub marked: Vec<str>,
-}
-
-priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
-    size.unmeasured.push(Unmeasured { path: path.clone(), reason: reason.clone() })
 }
 
 /// Measures the regular files anywhere below `dir`. Links are never followed, so the walk cannot
 /// leave `dir` or loop. Trouble with `dir` itself fails; trouble below it is recorded.
-pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
-    let root = without_trailing_slashes(dir)
-    let top = std.sys.Fs.stat(root)?
-    if top.kind != .Dir { fail NotDirectory { kind: top.kind } }
-    let size = no_size(top.modified)
-    let names = Names { found: Map.new() }
-    // Trouble with the folder itself is a failure, not a small number.
-    let _ = std.sys.Fs.list_lossless(root)?
-    let level: Vec<Part> = [measure_folder(root, top.dev)]
-    // One level of folders at a time, with several folders at once. Most of the time goes to waiting for
-    // the disk, and the answers are put together in order, so the result is always the same.
-    while !level.is_empty() {
-        let next: Vec<str> = []
-        for part in level { take_in(part, mut size, mut names, mut next) }
-        level = std.tasks.par_map_dynamic(next, share_of(next.len()), { folder => measure_folder(folder, top.dev) })
-    }
-    settle_names(names, mut size.bytes, mut size.shared)
-    std.sort.sort_by_key(mut size.unmeasured) { item => item.path.clone() }
-    size
+pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } { measured(without_trailing_slashes(dir), .Any, false)?.size.clone() }
+
+/// Measures the folder at `top` and judges every name in it, as far as `room` says.
+priv fn measured(top: str, room: Room, keep: bool) -> Tally needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
+    let todo: Vec<Errand> = []
+    let early = no_finds()
+    start_tally(top, room, Shelves.read(top)?, keep, mut todo, mut early)
+    let finds = send_out(Tour { home: "", known: [], ours: [], keep }, move todo, move early)
+    finds.tallies.swap_remove(0) catch { std.NotFound { .. } => no_tally(top) }
 }
 
-/// How many workers read folders at the same time. Most of the time goes to waiting for the disk, so a
-/// few more than there are cores helps, and very many get in each other's way.
-const WORKERS: u64 = 16
+/// Starts measuring the folder at `top`, which holds `shelf`.
+priv fn start_tally(top: str, room: Room, move shelf: Shelf, keep: bool, mut todo: Vec<Errand>, mut finds: Finds) {
+    let tally = no_tally(top)
+    tally.itself = .Some(Thing { name: "", kind: .Dir, len: 0, names: 0, dev: shelf.dev, inode: shelf.inode, modified: shelf.modified, changed: shelf.changed })
+    add_shelf(Spot { folder: top.clone(), top: top.len(), dev: shelf.dev, room, package: 0 }, move shelf, keep, mut todo, mut tally)
+    finds.tallies.push(move tally)
+}
 
-/// How many of `count` folders each worker gets, so that there are never more than `WORKERS` at once.
-priv fn share_of(count: u64) -> u64 { count / WORKERS + 1 }
+/// One folder in something that is being measured.
+priv struct Spot {
+    folder: str,
+    /// How many bytes of `folder` name the measured folder.
+    top: u64,
+    /// The drive the measured folder is on. No other one is gone into.
+    dev: u64,
+    room: Room,
+    /// How many bytes of `folder` name the installed package it is in, or 0.
+    package: u64,
+}
 
-priv fn no_size(changed: std.time.Timestamp) -> TreeSize { TreeSize { bytes: 0, shared: 0, unmeasured: [], changed, contents: Contents {}, marked: [] } }
-
-/// What one folder holds directly.
-priv struct Part {
+/// What is known so far about one measured folder and everything below it.
+priv struct Tally {
+    /// The measured folder.
+    top: str,
     size: TreeSize,
-    folders: Vec<str>,
     /// Files with more than one name.
-    named: Vec<Thing>,
+    named: Vec<Named>,
+    /// Things nobody's tool would put in their room.
+    strays: Vec<str>,
+    /// Whether something only an app's own cache has was seen.
+    proven: bool,
+    /// The first folder whose names had to be judged and couldn't be read.
+    closed: Option<Unmeasured>,
+    /// In a `node_modules`, the folders that have to be packages, and what was seen of every package.
+    expected: Vec<str>,
+    packages: Vec<Package>,
+    /// For a picture: the measured folder itself, and what every folder holds. See `picture_of`.
+    itself: Option<Thing>,
+    seen: Vec<Seen>,
 }
 
-/// Measures only `folder` itself, which has to be on the drive `dev`. Never fails: trouble is recorded.
-priv fn measure_folder(folder: str, dev: u64) -> Part needs { std.sys.Fs, Shelves } {
-    let part = Part { size: no_size(std.time.Timestamp { ns: std.i64.MIN }), folders: [], named: [] }
+/// A file with more than one name, once for each name that was seen.
+@derive(Copy)
+priv struct Named { inode: u64, all: u64, len: u64 }
+
+priv fn no_tally(top: str) -> Tally {
+    let size = TreeSize { bytes: 0, shared: 0, unmeasured: [], changed: std.time.Timestamp { ns: std.i64.MIN }, contents: Contents {}, marked: [] }
+    Tally { top: top.clone(), size, named: [], strays: [], proven: false, closed: .None, expected: [], packages: [], itself: .None, seen: [] }
+}
+
+priv fn Tally.skip(mut tally: Tally, path: str, reason: str) { tally.size.unmeasured.push(Unmeasured { path: path.clone(), reason: reason.clone() }) }
+
+/// Looks at one folder and adds what is in it to this worker's share. Never fails: trouble is recorded.
+priv fn measure(spot: Spot, keep: bool, mut todo: Vec<Errand>, mut finds: Finds) needs { Shelves } {
+    let last = finds.tallies.len()
+    // A worker mostly stays with one thing. Its shares of the same one are added up in the end.
+    if last == 0 || finds.tallies[last - 1].top != spot.folder[0..spot.top] { finds.tallies.push(no_tally(spot.folder[0..spot.top].clone())) } else { last -= 1 }
     try {
-        let itself = std.sys.Fs.stat(folder)?
-        if itself.kind != .Dir {
-            part.size.skip(folder, "changed into a ${itself.kind} during the scan")
-        } else if itself.dev != dev { part.size.skip(folder, OTHER_DRIVE) } else {
-            part.size.changed = itself.modified
-            add_things(folder, Shelves.read(folder)?, mut part)
-        }
-    } catch { std.sys.IoError { kind, .. } => part.size.skip(folder, in_words(kind)) }
-    part
+        let shelf = Shelves.read(spot.folder)?
+        if shelf.dev != spot.dev { finds.tallies[last].skip(spot.folder, OTHER_DRIVE) } else { add_shelf(spot, move shelf, keep, mut todo, mut finds.tallies[last]) }
+    } catch {
+        std.sys.IoError { kind, .. } => {
+            finds.tallies[last].skip(spot.folder, in_words(kind))
+            note_closed(spot.folder, spot.room, in_words(kind), mut finds.tallies[last])
+            // That there is a package is known, just not what is in it.
+            if spot.room == .PackageTop { finds.tallies[last].packages.push(unseen_package(spot.folder)) }
+        },
+        NotDirectory { kind } => finds.tallies[last].skip(spot.folder, "changed into a $kind during the scan"),
+    }
 }
 
-/// Adds the files in `shelf` to `part` and lists its folders.
-priv fn add_things(folder: str, shelf: Shelf, mut part: Part) {
-    if shelf.odd { part.size.skip(folder, ODD_NAME) }
-    for t in shelf.trouble { part.size.skip(std.path.join(folder, t.path), t.reason) }
+/// Adds everything in `shelf`, which is what the folder at `spot` holds, and queues its folders. With `keep`,
+/// it also stays as it is, for the picture.
+priv fn add_shelf(spot: Spot, move shelf: Shelf, keep: bool, mut todo: Vec<Errand>, mut tally: Tally) {
+    tally.size.changed = later(tally.size.changed, shelf.modified)
+    if shelf.odd { tally.skip(spot.folder, ODD_NAME) }
+    for t in shelf.trouble {
+        let path = std.path.join(spot.folder, t.name)
+        tally.skip(path, t.reason)
+        // Its name can still be judged, but what is behind it stays closed.
+        match room_behind(spot.room, std.sys.DirEntry { name: t.name.clone(), kind: t.kind }) {
+            .Some(behind) => if t.kind == .Dir { note_closed(path, behind, t.reason, mut tally) },
+            .None => tally.strays.push(path),
+        }
+    }
     for thing in shelf.things {
-        if is_marked(thing.name) { part.size.marked.push(std.path.join(folder, thing.name)) }
+        let behind: Option<Room> = if spot.room == .Any { .Some(.Any) } else { room_behind(spot.room, std.sys.DirEntry { name: thing.name.clone(), kind: thing.kind }) }
+        if behind is .None { tally.strays.push(std.path.join(spot.folder, thing.name)) }
+        if is_marked(thing.name) { tally.size.marked.push(std.path.join(spot.folder, thing.name)) }
         match thing.kind {
             .File => {
-                if thing.names > 1 { part.named.push(thing.clone()) } else { part.size.bytes += thing.len }
-                part.size.contents.files += 1
-                part.size.changed = later(part.size.changed, thing.modified)
+                if thing.names > 1 { tally.named.push(Named { inode: thing.inode, all: thing.names, len: thing.len }) } else { tally.size.bytes += thing.len }
+                tally.size.contents.files += 1
+                tally.size.changed = later(tally.size.changed, thing.modified)
             },
             .Dir => {
-                part.size.contents.folders += 1
-                part.folders.push(std.path.join(folder, thing.name))
+                tally.size.contents.folders += 1
+                let folder = std.path.join(spot.folder, thing.name)
+                let room = behind ?? .Any
+                let package = if room == .PackageTop { folder.len() } else if room == .PackageInside { spot.package } else { 0 }
+                todo.push(.Measure { spot: Spot { folder, top: spot.top, dev: spot.dev, room, package } })
             },
-            .Symlink => part.size.contents.links += 1,
-            .Other => part.size.contents.others += 1,
+            .Symlink => tally.size.contents.links += 1,
+            .Other => tally.size.contents.others += 1,
         }
     }
+    if proves_app(spot.room, shelf) { tally.proven = true }
+    note_packages(spot, shelf, mut tally)
+    if keep { tally.seen.push(Seen { folder: spot.folder.clone(), things: move shelf.things }) }
 }
 
-/// Adds `part` to `size`, and its folders to `next`.
-priv fn take_in(part: Part, mut size: TreeSize, mut names: Names, mut next: Vec<str>) {
-    size.bytes += part.size.bytes
-    size.changed = later(size.changed, part.size.changed)
-    size.contents.files += part.size.contents.files
-    size.contents.folders += part.size.contents.folders
-    size.contents.links += part.size.contents.links
-    size.contents.others += part.size.contents.others
-    for u in part.size.unmeasured { size.unmeasured.push(Unmeasured { path: u.path.clone(), reason: u.reason.clone() }) }
-    for path in part.size.marked { size.marked.push(path.clone()) }
-    for file in part.named { add_name(mut names, file.dev, file.inode, file.names, file.len) }
-    for path in part.folders { next.push(path.clone()) }
+/// Adds another worker's share of the same folder.
+priv fn join_tally(mut tally: Tally, move other: Tally) {
+    let Tally { size, named, strays, proven, closed, expected, packages, itself, seen, .. } = move other
+    let TreeSize { bytes, shared, unmeasured, changed, contents, marked } = move size
+    tally.size.bytes += bytes
+    tally.size.shared += shared
+    std.Vec.append_move(mut tally.size.unmeasured, move unmeasured)
+    tally.size.changed = later(tally.size.changed, changed)
+    tally.size.contents = Contents {
+        files: tally.size.contents.files + contents.files,
+        folders: tally.size.contents.folders + contents.folders,
+        links: tally.size.contents.links + contents.links,
+        others: tally.size.contents.others + contents.others,
+    }
+    std.Vec.append_move(mut tally.size.marked, move marked)
+    std.Vec.append_move(mut tally.named, move named)
+    std.Vec.append_move(mut tally.strays, move strays)
+    tally.proven = tally.proven || proven
+    tally.closed = first_closed(tally.closed, closed)
+    std.Vec.append_move(mut tally.expected, move expected)
+    std.Vec.append_move(mut tally.packages, move packages)
+    if itself is .Some(_) { tally.itself = move itself }
+    std.Vec.append_move(mut tally.seen, move seen)
+}
+
+/// Puts everything in path order, so that it no longer shows which worker was first, and adds the files
+/// with several names, as `counted` by `count_names`.
+priv fn settle_tally(mut tally: Tally, counted: Counted) {
+    tally.size.bytes += counted.inside
+    tally.size.shared += counted.shared
+    std.sort.sort_by_key(mut tally.size.unmeasured) { item => item.path.clone() }
+    tally.size.marked.sort()
+    tally.strays.sort()
+    tally.expected.sort()
+}
+
+/// Remembers that the folder at `path`, which is `room`, couldn't be read, where that matters.
+priv fn note_closed(path: str, room: Room, reason: str, mut tally: Tally) {
+    if must_be_read(room) { tally.closed = first_closed(tally.closed, .Some(Unmeasured { path: path.clone(), reason: reason.clone() })) }
+}
+
+/// The one of `a` and `b` that comes first in path order.
+priv fn first_closed(a: Option<Unmeasured>, b: Option<Unmeasured>) -> Option<Unmeasured> {
+    let .Some(x) = a else { return b.clone() }
+    if b is .Some(y) && y.path < x.path { b.clone() } else { a.clone() }
 }
 
 priv fn later(a: std.time.Timestamp, b: std.time.Timestamp) -> std.time.Timestamp { if a.ns >= b.ns { a } else { b } }
 
-/// Files with more than one name, and how many of those names were seen.
-priv struct Names { found: Map<str, Named> }
+/// Bytes of files with several names: those with all of them inside, and those that have one elsewhere.
 @derive(Copy)
-priv struct Named { seen: u64, all: u64, len: u64 }
+priv struct Counted { inside: u64, shared: u64 }
 
-priv fn add_name(mut names: Names, dev: u64, inode: u64, all: u64, len: u64) {
-    let id = "$dev $inode"
-    let before = names.found.get(id) ?? Named { seen: 0, all, len }
-    names.found.insert(id, Named { seen: before.seen + 1, all, len })
-}
-
-/// Counts each such file once in `bytes`, or in `shared` when it has a name somewhere else as well.
-priv fn settle_names(names: Names, mut bytes: u64, mut shared: u64) {
-    for (_, file) in names.found.entries() { if file.seen >= file.all { bytes += file.len } else { shared += file.len } }
+/// Counts each file in `named` once.
+priv fn count_names(named: Vec<Named>) -> Counted {
+    let files = named.clone()
+    files.sort_unstable_by { a, b => a.inode.cmp(b.inode).then(a.all.cmp(b.all)).then(a.len.cmp(b.len)) }
+    let counted = Counted { inside: 0, shared: 0 }
+    let seen: u64 = 0
+    for i in 0..files.len() {
+        seen += 1
+        if i + 1 < files.len() && files[i + 1].inode == files[i].inode { continue }
+        if seen >= files[i].all { counted.inside += files[i].len } else { counted.shared += files[i].len }
+        seen = 0
+    }
+    counted
 }

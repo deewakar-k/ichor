@@ -27,140 +27,117 @@ priv fn is_known_tool(tool: str) -> bool {
     false
 }
 
-/// A report on nothing but the cache that `tool` keeps at `path` in `home`.
-priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
-    let report = report_from(home, ["."], no_projects())
-    add_cache(mut report, home, Known { kind: PACKAGE_CACHE, owner: tool.clone(), path: path.clone() })
-    settle_report(mut report)
-    report
+/// Adds the package cache `known` in `home`, which was measured.
+priv fn add_cache(mut report: Report, home: str, known: Known, tally: Tally, evidence: Vec<str>) {
+    let path = known.path
+    for u in tally.size.unmeasured { report.issues.push(Finding { path: std.path.relative(home, u.path), reason: u.reason.clone() }) }
+    // Without the names in some folders nothing can be said about the whole cache.
+    if tally.closed is .Some(folder) {
+        report.issues.push(Finding { path: path.clone(), reason: folder.reason.clone() })
+        return
+    }
+    let strays = [Stray { path: s.clone(), reason: "not named by ${known.owner}" } for s in tally.strays]
+    // A repository or a `.env` can sit anywhere in npm's cache, which keeps no unpacked packages.
+    if path == NPM_CACHE { for marked in tally.size.marked { strays.push(marked_stray(marked)) } }
+    let item = known_item(known, home, tally, move strays)
+    item.evidence = [std.path.join(path, name) for name in evidence]
+    // Names count as checked only where everything could be read.
+    item.contents_checked = item.complete && is_movable(path)
+    report.items.push(item)
 }
 
-priv fn add_cache(mut report: Report, home: str, known: Known) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
-    let path = known.path
-    let tool = known.owner
-    let place = std.path.join(home, path)
-    try {
-        if why_closed(place, home)? is .Some(reason) {
-            report.protected.push(Finding { path: path.clone(), reason })
-            return
-        }
-        let evidence = if path == NPM_CACHE { npm_evidence(place)? } else if path == BUN_CACHE { bun_evidence(place)? } else { tool_evidence(path, place)? }
-        if evidence.is_empty() {
-            report.protected.push(Finding { path: path.clone(), reason: "it doesn't look like $tool's cache" })
-            return
-        }
-        let size = tree_size(place)?
-        for u in size.unmeasured { report.issues.push(Finding { path: std.path.relative(home, u.path), reason: u.reason.clone() }) }
-        let complete = size.unmeasured.is_empty()
-        let strays = if path == NPM_CACHE { npm_strays(place, size.marked)? } else if path == BUN_CACHE { bun_strays(place)? } else { tool_strays(path, place, tool) }
-        report.items.push(ReportItem {
-            kind: PACKAGE_CACHE,
-            path: path.clone(),
-            owner: tool.clone(),
-            last_changed: if complete { .Some(std.time.format_rfc3339(size.changed)) } else { .None },
-            bytes: size.bytes,
-            complete,
-            contents: size.contents,
-            evidence: [std.path.join(path, name) for name in evidence],
-            // The tool fills it again by itself, so there is no command to run.
-            restore_command: "",
-            restore_folder: "",
-            strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
-            // Names count as checked only where everything could be read.
-            contents_checked: complete && is_movable(path),
-        })
-    } catch {
-        std.sys.IoError { kind, .. } => {
-            if kind != .NotFound { report.issues.push(Finding { path: path.clone(), reason: in_words(kind) }) }
-        },
-        NotDirectory { kind } => report.protected.push(Finding { path: path.clone(), reason: "expected a folder, found a $kind" }),
+/// `known`, as it was measured. Neither its evidence nor its contents count as checked yet.
+priv fn known_item(known: Known, home: str, tally: Tally, move strays: Vec<Stray>) -> ReportItem {
+    let complete = tally.size.unmeasured.is_empty()
+    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
+    ReportItem {
+        kind: known.kind.clone(),
+        path: known.path.clone(),
+        owner: known.owner.clone(),
+        last_changed: if complete { .Some(std.time.format_rfc3339(tally.size.changed)) } else { .None },
+        bytes: tally.size.bytes,
+        complete,
+        contents: tally.size.contents,
+        evidence: [],
+        // Whatever fills these places does it again by itself, so there is no command to run.
+        restore_command: "",
+        restore_folder: "",
+        strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
+        contents_checked: false,
     }
+}
+
+/// What proves that the folder at `top` is the package cache `known`, by the names in it, which are in
+/// `inside`. Empty when nothing does, and for places that need no proof.
+priv fn evidence_for(known: Known, top: str, inside: Vec<std.sys.DirEntry>) -> Vec<str> needs { std.sys.Fs } {
+    if known.kind != PACKAGE_CACHE { return [] }
+    if known.path == NPM_CACHE { return npm_evidence(inside) }
+    if known.path == BUN_CACHE { return bun_evidence(inside) }
+    tool_evidence(known.path, top, inside)
 }
 
 /// One of the files Bun keeps for each package it has looked up, named after a checksum of sixteen
 /// characters, or nothing when there is none.
-priv fn bun_evidence(cache: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    for entry in real_folder(cache)?.entries {
-        if entry.kind == .File && is_bun_index(entry.name) { return [entry.name.clone()] }
-    }
+priv fn bun_evidence(inside: Vec<std.sys.DirEntry>) -> Vec<str> {
+    for e in inside { if is_bun_index(e) { return [e.name.clone()] } }
     []
 }
 
 /// The two folders npm always makes in its cache, or nothing unless both are there. The numbers at
 /// the end of their names go up when npm changes its format.
-priv fn npm_evidence(cache: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let packages: Vec<str> = []
-    let index: Vec<str> = []
-    for entry in real_folder(cache)?.entries {
-        if entry.kind != .Dir { continue }
-        if is_versioned(entry.name, "content-v") { packages.push(entry.name.clone()) }
-        if is_versioned(entry.name, "index-v") { index.push(entry.name.clone()) }
-    }
+priv fn npm_evidence(inside: Vec<std.sys.DirEntry>) -> Vec<str> {
+    let packages = [e.name.clone() for e in inside if e.kind == .Dir && is_versioned(e.name, "content-v")]
+    let index = [e.name.clone() for e in inside if e.kind == .Dir && is_versioned(e.name, "index-v")]
     if packages.is_empty() || index.is_empty() { return [] }
-    for path in index { packages.push(path.clone()) }
+    std.Vec.append_move(mut packages, move index)
     packages
-}
-
-/// Whether `name` is `start` followed by a number.
-priv fn is_versioned(name: str, start: str) -> bool {
-    name.starts_with(start) && name.len() > start.len() && is_number(name[start.len()..name.len()], false)
-}
-
-/// Whether every character of `name` is a digit, or with `letters` also one of a to f.
-priv fn is_number(name: str, letters: bool) -> bool {
-    for i in 0..name.len() {
-        let c = name.byte(i)
-        if !(c >= '0' && c <= '9') && !(letters && c >= 'a' && c <= 'f') { return false }
-    }
-    true
 }
 
 /// The kinds of checksum npm sorts its packages by.
 const CHECKSUMS: [str; 5] = ["md5", "sha1", "sha256", "sha384", "sha512"]
 
-/// Everything in npm's cache at `cache` that npm didn't name. npm names every package and index file
-/// after its checksum, so those names hold nothing but 0 to 9 and a to f. `marked` are the suspicious
-/// names already seen while measuring it.
-priv fn npm_strays(cache: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
-    let pending: Vec<str> = []
-    for entry in real_folder(cache)?.entries {
-        let path = std.path.join(cache, entry.name)
-        if entry.kind == .Dir && is_versioned(entry.name, "index-v") {
-            pending.push(move path)
-        } else if entry.kind == .Dir && is_versioned(entry.name, "content-v") {
-            for inner in real_folder(path)?.entries {
-                let shelf = std.path.join(path, inner.name)
-                if inner.kind == .Dir && CHECKSUMS.to_vec().contains(inner.name) { pending.push(move shelf) } else { add_unnamed(shelf, inner, mut strays) }
-            }
-        } else if !(entry.kind == .Dir && entry.name == "tmp") && !(entry.kind == .File && entry.name == "_lastverified") {
+/// The room behind `e` in npm's cache. npm names every package and index file after its checksum, so those
+/// names hold nothing but 0 to 9 and a to f.
+priv fn npm_room(room: Room, e: std.sys.DirEntry) -> Option<Room> {
+    // Suspicious names are listed on their own, wherever they are.
+    if is_marked(e.name) { return .Some(.Any) }
+    let folder = e.kind == .Dir
+    match room {
+        .NpmTop => {
+            if folder && is_versioned(e.name, "index-v") { return .Some(.NpmSorted) }
+            if folder && is_versioned(e.name, "content-v") { return .Some(.NpmPackages) }
             // `tmp` is where npm unpacks things it is still working on, under names of any kind.
-            add_unnamed(path, entry, mut strays)
-        }
+            when((folder && e.name == "tmp") || (e.kind == .File && e.name == "_lastverified"), .Any)
+        },
+        .NpmPackages => when(folder && is_one_of(e.name, CHECKSUMS), .NpmSorted),
+        _ => when((folder || e.kind == .File) && is_number(e.name, true), .NpmSorted),
     }
-    loop {
-        let folder = pending.pop() ?? break
-        // A folder that can't be read was already recorded while measuring, which stops the clean.
-        let inside = (try real_folder(folder)).ok() ?? continue
-        for entry in inside.entries {
-            let path = std.path.join(folder, entry.name)
-            let named = is_number(entry.name, true)
-            if named && entry.kind == .Dir { pending.push(move path) } else if !named || entry.kind != .File { add_unnamed(path, entry, mut strays) }
-        }
-    }
-    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
-    strays
 }
 
-/// Adds the entry at `path`, unless it is Finder's own or was marked before.
-priv fn add_unnamed(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) {
-    if entry.name != ".DS_Store" && !is_marked(entry.name) { strays.push(Stray { path: path.clone(), reason: "not named by npm" }) }
+/// Whether nothing can be said about a cache while the names in this room are unknown.
+priv fn must_be_read(room: Room) -> bool { room == .NpmPackages || room == .BunGroup || room == .BunVersions }
+
+priv fn is_one_of(name: str, names: [str]) -> bool {
+    for known in names { if known == name { return true } }
+    false
+}
+
+/// The room behind `e` in Bun's cache. What is inside a package isn't judged.
+priv fn bun_room(room: Room, e: std.sys.DirEntry) -> Option<Room> {
+    // A folder that isn't a package may only hold links to the versions of one.
+    if room == .BunVersions { return when(e.kind == .Symlink && is_bun_package(e.name), .Any) }
+    if room == .BunTop && is_bun_index(e) { return .Some(.Any) }
+    if e.kind == .Dir && is_bun_package(e.name) { return .Some(.Any) }
+    // `@types` is a shelf of packages, not a package.
+    if room == .BunTop && e.kind == .Dir && e.name.starts_with("@") { return .Some(.BunGroup) }
+    when(e.kind == .Dir, .BunVersions)
 }
 
 /// Like `02b5f9d5deabbc9a.npm`, with a second checksum after a dash for packages from another registry.
-priv fn is_bun_index(name: str) -> bool {
-    if (name.len() != 20 && name.len() != 37) || !name.ends_with(".npm") || !is_number(name[0..16], true) { return false }
-    name.len() == 20 || (name.byte(16) == '-' && is_number(name[17..33], true))
+priv fn is_bun_index(e: std.sys.DirEntry) -> bool {
+    let name = e.name
+    if e.kind != .File || (name.len() != 20 && name.len() != 37) || !name.ends_with(".npm") || !is_number_at(name, 0, 16, true) { return false }
+    name.len() == 20 || (name.byte(16) == '-' && is_number_at(name, 17, 33, true))
 }
 
 /// Whether Bun would give a package this name, like `react@19.0.0@@@1`. A package the person patched has
@@ -171,36 +148,4 @@ priv fn is_bun_package(name: str) -> bool {
     let ending = parts[1].split("_patch_hash=")
     let patch_fits = ending.len() == 1 || (ending.len() == 2 && ending[1] != "" && is_number(ending[1], true))
     ending[0] != "" && is_number(ending[0], false) && patch_fits
-}
-
-/// Everything in Bun's cache at `cache` that Bun didn't name. What is inside a package isn't judged,
-/// because packages bring files of every kind.
-priv fn bun_strays(cache: str) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    let strays: Vec<Stray> = []
-    for entry in real_folder(cache)?.entries {
-        let path = std.path.join(cache, entry.name)
-        if entry.kind == .File && is_bun_index(entry.name) { continue }
-        if entry.kind == .Dir && entry.name.starts_with("@") && !is_bun_package(entry.name) {
-            // `@types` is a shelf of packages, not a package.
-            for inner in real_folder(path)?.entries { check_bun_entry(std.path.join(path, inner.name), inner, mut strays)? }
-        } else {
-            check_bun_entry(path, entry, mut strays)?
-        }
-    }
-    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
-    strays
-}
-
-/// Adds the entry at `path` unless it is a package, or a folder that only links to versions of one.
-priv fn check_bun_entry(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
-    if entry.name == ".DS_Store" || (entry.kind == .Dir && is_bun_package(entry.name)) { return }
-    if entry.kind != .Dir {
-        strays.push(Stray { path: path.clone(), reason: "not named by bun" })
-        return
-    }
-    for inner in real_folder(path)?.entries {
-        if inner.name != ".DS_Store" && !(inner.kind == .Symlink && is_bun_package(inner.name)) {
-            strays.push(Stray { path: std.path.join(path, inner.name), reason: "not named by bun" })
-        }
-    }
 }

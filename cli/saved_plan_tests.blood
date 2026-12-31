@@ -90,6 +90,7 @@ test "editing the saved file can't make ichor take something else" {
     let swaps: Vec<(str, str)> = [
         ("code/app/node_modules", "code/album/node_modules"), ("code/app/node_modules", "code/app"), ("code/app/node_modules", "../me/code/album/node_modules"),
         ("\"path\":\".npm/_cacache\"", "\"path\":\".npm\""), ("\"path\":\".npm/_cacache\"", "\"path\":\"code\""),
+        ("\"owner\":\"code/app\"", "\"owner\":\"x\""), ("\"owner\":\"code/app\"", "\"owner\":\"code/album\""), ("\"owner\":\"code/app\"", "\"owner\":\"code/app/node_modules\""),
     ]
     for (from, to) in swaps {
         provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
@@ -101,6 +102,19 @@ test "editing the saved file can't make ichor take something else" {
             std.sys.write_text(file, good.replace(from, to))?
             assert say("clean --plan ${plan.id}", "")?.0 == 3
             assert std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")? && std.sys.Fs.exists("/Users/me/code/app/package.json")? && std.sys.Fs.exists("/Users/me/.npm")?
+        }
+    }
+}
+
+test "a plan whose project is given as a folder further up still takes only what it names" {
+    for owner in ["", "code", "..", "../../.."] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+            add_planned_home()?
+            let plan = new_plan("")?
+            let file = "$PLANS/${plan.id}.json"
+            std.sys.write_text(file, std.sys.Fs.read_text(file)?.replace("\"owner\":\"code/app\"", "\"owner\":\"$owner\""))?
+            assert say("clean --plan ${plan.id}", "")?.0 == 0 && !std.sys.Fs.exists(APP)?
+            assert std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")? && std.sys.Fs.exists("/Users/me/code/app/package.json")?
         }
     }
 }

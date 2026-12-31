@@ -83,6 +83,34 @@ priv layer LockedScope: std.sys.Fs needs { std.sys.Fs } {
     ..
 }
 
+/// Refuses to list the packages `react` and `mine`, although it is known what they are.
+priv layer LockedPackages: std.sys.Fs needs { std.sys.Fs } {
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } {
+        if dir.ends_with("/react") || dir.ends_with("/mine") { fail std.sys.io(.Denied, dir) }
+        std.sys.Fs.list_lossless(dir)?
+    }
+    ..
+}
+
+test "a package that can't be listed still has to be in the lockfile" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
+        install()?
+        std.sys.Fs.make_dir_all("/code/app/node_modules/mine")?
+        std.sys.write_text("/code/app/node_modules/mine/package.json", "{}")?
+        provide { LockedPackages, OneByOne } {
+            assert strays() == "mine: your lockfile doesn't list it"
+            assert !report_on("/code")?.complete
+            // The ones inside it can still be found, because everybody knows what their folder is called.
+            for path in ["react/node_modules/hidden", "react/node_modules/@babel/core/node_modules/deeper"] {
+                std.sys.Fs.make_dir_all("/code/app/node_modules/$path")?
+                std.sys.write_text("/code/app/node_modules/$path/package.json", "{}")?
+            }
+            std.sys.write_text("/code/app/node_modules/react/node_modules/@babel/core/package.json", "{}")?
+            assert strays() == "mine: your lockfile doesn't list it; react/node_modules/@babel/core/node_modules/deeper: your lockfile doesn't list it; react/node_modules/hidden: your lockfile doesn't list it"
+        }
+    }
+}
+
 test "a locked group of packages is a stray, and the project stays in the report" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         install()?
