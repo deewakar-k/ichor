@@ -1,9 +1,12 @@
 #!/bin/zsh
-# Makes the file people download, and its checksum, in build/. Publishes nothing.
+# Makes what people download, in build/: the archive, its checksum and the installer. Publishes nothing.
+# With a folder after it, also puts them there, for the website: release/pack ../ichor-web/web/public
 set -euo pipefail
+site=${1:+${1:A}}
 cd "${0:A:h}/.."
 stop() { print -u2 "stopped: $1"; exit 1 }
 
+[[ -z "$site" || -d "$site" ]] || stop "there is no folder $site"
 [[ -z "$(git status --porcelain)" ]] || stop "there are changes that aren't committed"
 version=$(sed -n 's/.*version: "\(.*\)".*/\1/p' cli/package.blood)
 blood check && blood lint
@@ -32,4 +35,7 @@ find "$work/$name" -exec touch -t "$(TZ=UTC git log -1 --format=%cd --date=forma
 (cd "$work" && find "$name" | LC_ALL=C sort | COPYFILE_DISABLE=1 tar --no-xattrs --no-recursion --format ustar --uid 0 --gid 0 --uname root --gname wheel -cf - -T - | gzip -n9 > "$name.tar.gz")
 mv "$work/$name.tar.gz" build/
 (cd build && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256" && cat "$name.tar.gz.sha256")
+sum=$(cut -d' ' -f1 "build/$name.tar.gz.sha256")
+sed -e "s/@VERSION@/$version/" -e "s/@CHECKSUM@/$sum/" release/install.sh > build/install.sh
+if [[ -n "$site" ]]; then cp "build/$name.tar.gz" "build/$name.tar.gz.sha256" build/install.sh "$site/"; fi
 print "build/$name.tar.gz, from commit $(git rev-parse --short HEAD)"

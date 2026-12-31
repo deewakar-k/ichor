@@ -10,18 +10,45 @@ stop() { print -u2 "failed: $1"; exit 1 }
 work=$(mktemp -d)
 work=${work:A}
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/downloads" "$work/bin"
+mkdir "$work/downloads"
 tar -xzf "$archive" -C "$work/downloads"
 folder=$work/downloads/${${archive:t}%.tar.gz}
 for file in ichor LICENSE licenses/blood.txt licenses/blood-third-party.md licenses/unicode.txt skills/ichor/SKILL.md; do
   [[ -f "$folder/$file" ]] || stop "$file is missing"
 done
 [[ "$(find "$folder" -type f | wc -l)" -eq 6 ]] || stop "there is something in it that doesn't belong"
-cp "$folder/ichor" "$work/bin/"
+
+# The installer, from a copy of what the website will hold.
+mkdir -p "$work/site" "$work/home" "$work/fake"
+cp "$archive" "${archive:h}/install.sh" "$work/site/"
+install() { env -i HOME="$work/home" PATH="$work/fake:/usr/bin:/bin:/usr/sbin" ICHOR_FROM="file://$work/site" sh < "$work/site/install.sh" 2>&1 }
+refuses() {
+  local said=$(install || true)
+  [[ "$said" == *"not installed: $1"* && -z "$(ls -A "$work/home")" ]] || stop "the installer should have said \"$1\", and said: $said"
+}
+fake() { print "#!/bin/sh\necho $2" > "$work/fake/$1"; chmod +x "$work/fake/$1" }
+fake uname Linux; refuses "ichor is only for macs"; rm "$work/fake/uname"
+fake sysctl 0; refuses "ichor needs a mac with apple silicon"; rm "$work/fake/sysctl"
+fake sw_vers 14.7; refuses "ichor needs macos 15 or newer"; rm "$work/fake/sw_vers"
+print -n x >> "$work/site/${archive:t}"; refuses "the download is damaged"
+rm "$work/site/${archive:t}"; refuses "the download failed"
+cp "$archive" "$work/site/"
+cp "$work/site/install.sh" "$work/whole"
+sed '$d' "$work/whole" > "$work/site/install.sh"
+[[ -z "$(install)" && -z "$(ls -A "$work/home")" ]] || stop "half an installer did something"
+cp "$work/whole" "$work/site/install.sh"
+# Twice, because that is how people update.
+for time in first second; do
+  said=$(install) || stop "the $time install: $said"
+  cmp -s "$folder/ichor" "$work/home/.local/bin/ichor" || stop "the $time install left another program"
+done
+# The line it says to paste has to work.
+line=$(print -r -- "$said" | grep '^  echo ') || stop "it doesn't say how the terminal finds ichor"
+env -i HOME="$work/home" PATH=/usr/bin:/bin zsh -fc "$line && command -v ichor" | grep -qx "$work/home/.local/bin/ichor" || stop "the line to paste doesn't work"
 
 # Nothing from this Mac's setup: no settings, no Blood, no repository. macOS itself refuses both.
 ichor() {
-  (cd / && env -i HOME="$work/home" PATH="$work/bin:/usr/bin:/bin" sandbox-exec -p "(version 1)(allow default)(deny file-read* (subpath \"$HOME/.blood\") (subpath \"${repo:A}\"))" ichor "$@")
+  (cd / && env -i HOME="$work/home" PATH="$work/home/.local/bin:/usr/bin:/bin" sandbox-exec -p "(version 1)(allow default)(deny file-read* (subpath \"$HOME/.blood\") (subpath \"${repo:A}\"))" ichor "$@")
 }
 app=$work/home/code/old-app
 mkdir -p "$app/node_modules/react"
@@ -36,4 +63,4 @@ find "$work/home" -exec touch -t 202001010000 {} +
 ichor scan --json | plutil -convert json -o /dev/null - || stop "the json can't be read"
 if ichor clean < /dev/null > /dev/null 2>&1; then stop "clean ran without a person"; fi
 [[ -f "$app/node_modules/react/package.json" ]] || stop "something was moved"
-print "works: ${archive:t}"
+print "works: ${archive:t} and install.sh"
