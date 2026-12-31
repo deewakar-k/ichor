@@ -33,7 +33,7 @@ test "each filter keeps exactly what it names, and an exclusion always wins" {
 test "clean takes only what the filter leaves, and the next step repeats the filter" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_varied_home()?
-        assert say("scan --only npm", "")? == (0, "12 bytes can be cleaned\n\n  12 bytes  package caches\n\nrun ichor clean --only npm\n")
+        assert say("scan --only npm", "")? == (0, "12 bytes can be cleaned\n\n  12 bytes  npm cache\n\nrun ichor clean --only npm\n")
         assert say("scan --deep --exclude bun,go --only caches", "")?.1.contains("\nrun ichor clean --deep --only caches --exclude bun,go\n")
         let (status, out) = say("clean --only npm", "y\n")?
         assert status == 0 && out.split("[y/N]").len() == 2 && out.contains("12 bytes moved to the trash")
@@ -69,5 +69,13 @@ test "filters work on what is only shown, too" {
         add_samples("/Users/me")?
         assert left_by("--only ai")? == "ai_models ai_sessions" && left_by("--only apps,logs")? == "app_cache app_cache logs" && left_by("--only xcode")? == "xcode xcode"
         assert say("scan --only ai", "")? == (0, "nothing to clean\n\n40 bytes left alone. see why: ichor scan --verbose\n")
+    }
+}
+
+test "a filter for one tool is answered by that tool's name" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_varied_home()?
+        assert say("scan --only npm,bun", "")?.1.contains("  42 bytes  package caches\n") && say("scan --only npm,node_modules", "")?.1.contains("  12 bytes  npm cache\n")
+        assert say("scan --only caches", "")?.1.contains("  package caches\n") && say("clean --only bun", "n\n")?.1.contains("  30 bytes  bun cache\n")
     }
 }

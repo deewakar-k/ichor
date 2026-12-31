@@ -47,7 +47,7 @@ test "deep needs no folder and goes with scan and clean only" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         for bad in ["scan /Users/me/code --deep", "undo --deep", "--help --deep", "--version --deep"] { assert say(bad, "y\n")? == (2, "that isn't something ichor understands. try: ichor --help\n") }
-        assert say("--help", "")?.1.contains("ichor scan --deep")
+        assert say("--help", "")?.1.contains("--deep")
         std.sys.Stdio.Capture.set_tty(false)
         assert !say("scan --deep", "")?.1.contains("looking")
     }

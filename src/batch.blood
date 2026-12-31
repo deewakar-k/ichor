@@ -14,15 +14,10 @@ priv fn only(report: Report, left: bool) -> Report {
 /// `took_ms`.
 pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64) -> str {
     let batch = only(report, false)
-    let left = only(report, true)
     let out = ""
     if !batch.items.is_empty() {
         out.push("${label("would go to the trash", s)}\n")
         push_items(mut out, batch, batch.items, s, now, true)
-        out.push("\n")
-    }
-    if !left.items.is_empty() {
-        push_left_alone(mut out, left, s)
         out.push("\n")
     }
     // A list to say yes to is exact, even when part of the disk couldn't be read.
@@ -35,9 +30,9 @@ pub const QUESTION: str = "move to the trash? [y/N] "
 
 /// How to get `item` back, for the end of its line.
 priv fn way_back(item: ReportItem) -> str {
-    if item.kind == PACKAGE_CACHE { return "get it back: ${std.text.escape_term_hazards(item.owner)} fills it again" }
-    if item.kind == NEXT_OUTPUT { return "get it back: build or run the app again" }
-    "get it back: ${if item.restore_command == "" { "unclear" } else { item.restore_command }}"
+    if item.kind == PACKAGE_CACHE { return "refills itself" }
+    if item.kind == NEXT_OUTPUT { return "rebuild the app" }
+    if item.restore_command == "" { "unclear how to get it back" } else { item.restore_command.clone() }
 }
 
 /// What cleaning this kind of storage means for the person.

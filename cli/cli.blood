@@ -4,19 +4,39 @@ namespace ichor.cli
 pub const VERSION: str = "0.1.0"
 
 const HELP: str = """
-ichor scan     see what can be cleaned. plain ichor does the same
+ichor          see what can be cleaned
 ichor clean    move it to the trash
 ichor undo     put it back
 
-more
-  ichor scan --deep      look in the rest of your home folder too
-  ichor clean --deep     and clean what that finds
-  ichor scan --only npm  just that. also --exclude npm, both for clean too
-  ichor scan --verbose   every path, and why some are left alone
-  ichor scan <folder>    look only there
-  ichor scan --json      for programs and agents
+--deep         look in the rest of your home folder too
+--verbose      show every path, and why some are left alone
 
-exit codes: 0 done, 1 not done, 2 wrong arguments, 3 only in part
+everything else: ichor --help --all
+
+"""
+
+const HELP_ALL: str = """
+look
+  ichor                    see what can be cleaned. ichor scan does the same
+  ichor scan <folder>      look only there
+  ichor scan --json        for programs and agents
+
+clean
+  ichor clean              move it to the trash, after one question
+  ichor undo               put the last clean back
+
+scan and clean also take
+  --deep                   look in the rest of your home folder too
+  --verbose                show every path, and why some are left alone
+  --only npm,bun           just these
+  --exclude npm            everything but this
+
+for agents
+  ichor plan               save what clean would take. also with --json
+  ichor clean --plan <id>  carry out that list, once, without a question
+
+ichor --version            the version
+exit codes                 0 done, 1 not done, 2 wrong arguments, 3 only in part
 
 """
 
@@ -28,7 +48,7 @@ enum Request {
     /// Saves what a clean would take, for `clean --plan`. For agents, so the help leaves it out.
     Plan,
     Undo,
-    Help,
+    Help { all: bool },
     Version,
     Wrong,
 }
@@ -115,8 +135,8 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
             .Clean => if options.plan is .Some(id) { clean_planned(id, options)? } else { clean(options)? },
             .Plan => plan(options)?,
             .Undo => undo()?,
-            .Help => {
-                std.sys.Stdio.write_out(HELP)?
+            .Help { all } => {
+                std.sys.Stdio.write_out(if all { HELP_ALL } else { HELP })?
                 0
             },
             .Version | .Wrong => {
@@ -137,7 +157,8 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
 }
 
 priv fn parse(words: Vec<str>) -> Request {
-    if words.len() == 1 && (words[0] == "--help" || words[0] == "-h") { return .Help }
+    if words.len() == 1 && (words[0] == "--help" || words[0] == "-h") { return .Help { all: false } }
+    if words.len() == 2 && words[0] == "--help" && words[1] == "--all" { return .Help { all: true } }
     if words.len() == 1 && words[0] == "--version" { return .Version }
     for word in words { if word.starts_with("-") { return .Wrong } }
     if words.is_empty() { return .Scan { folder: .None } }
@@ -169,7 +190,7 @@ priv fn scan(named: Option<str>, options: Options) -> u8 needs { std.sys.Clock, 
     let took = (std.sys.Clock.now() - started) / 1_000_000
     std.sys.Stdio.write_out(if options.json { "${report.to_json_line()}\n" } else if options.verbose { report.details(style(), std.sys.Clock.wall(), took) } else { report.summary(style()) })?
     if !options.json && !options.verbose && report.leads_to_clean() { std.sys.Stdio.write_out("\nrun ichor clean${repeated(options)}\n")? }
-    if tell_missed(report, options.json || options.verbose) { 3 } else { 0 }
+    if tell_missed(report, options.json || options.verbose, options.json) { 3 } else { 0 }
 }
 
 /// The flags that decide what a clean would take, to repeat in the next step. Filters were checked before,
@@ -192,14 +213,15 @@ priv fn look_at_home(home: str, reach: ichor.Reach) -> ichor.Report needs { std.
 }
 
 /// Says that something couldn't be read, with `by_name` also what. Answers whether there was anything.
-priv fn tell_missed(report: ichor.Report, by_name: bool) -> bool needs { std.sys.Stdio } {
+priv fn tell_missed(report: ichor.Report, by_name: bool, as_json: bool) -> bool needs { std.sys.Stdio } {
     if report.complete { return false }
     let count = report.issues.len()
     let what = "$count ${if count == 1 { "item" } else { "items" }} couldn't be read"
     if !by_name {
-        std.sys.Stdio.eprintln("$what, so there may be more. see which: ichor scan --verbose")
+        std.sys.Stdio.eprintln("\n$what, so there may be more. see which: ichor scan --verbose")
         return true
     }
+    if !as_json { std.sys.Stdio.eprintln("") }
     std.sys.Stdio.eprintln("$what. totals cover only what was checked.")
     for issue in report.issues { std.sys.Stdio.eprintln("  ${report.shown(issue.path)}: ${issue.reason}") }
     true
@@ -223,8 +245,8 @@ priv fn clean(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
     // Frozen before it is shown, so what the person reads is what they say yes to.
     let batch = report.freeze()
     let took = (std.sys.Clock.now() - started) / 1_000_000
-    std.sys.Stdio.write_out(if options.verbose { report.batch_page(style(), std.sys.Clock.wall(), took) } else { report.summary(style()) })?
-    let missed = tell_missed(report, options.verbose)
+    std.sys.Stdio.write_out(if options.verbose && !batch.is_empty() { report.batch_page(style(), std.sys.Clock.wall(), took) } else { report.summary(style()) })?
+    let missed = tell_missed(report, options.verbose, false)
     if batch.is_empty() { return if missed { 3 } else { 0 } }
     std.sys.Stdio.write_out("\n${ichor.QUESTION}")?
     let answer = std.text.ascii_lower_str(std.text.trim(typed_line()? ?? ""))
@@ -258,7 +280,7 @@ priv fn plan(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys
         std.sys.Stdio.write_out(report.summary(style()))?
         if saved.id != "" { std.sys.Stdio.write_out("\ngood once, for 15 minutes: ichor clean --plan ${saved.id}\n")? }
     }
-    if tell_missed(report, options.json) { 3 } else { 0 }
+    if tell_missed(report, options.json, options.json) { 3 } else { 0 }
 }
 
 /// Carries out the saved plan called `id`. Asks nothing, because the person already saw this very batch.

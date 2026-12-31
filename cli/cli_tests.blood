@@ -116,10 +116,21 @@ test "nothing you can type moves what may be yours" {
 test "help, version and mistakes" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
-        let (_, help) = say("--help", "")?
-        for word in ["ichor scan ", "ichor scan <folder>", "ichor clean ", "ichor undo", "--json", "exit codes"] { assert help.contains(word) }
-        for gone in ["ichor show", "ichor plan", "ichor [folder]"] { assert !help.contains(gone) }
-        assert help == std.text.ascii_lower_str(help)
+        assert say("--help", "")? == (0, """
+ichor          see what can be cleaned
+ichor clean    move it to the trash
+ichor undo     put it back
+
+--deep         look in the rest of your home folder too
+--verbose      show every path, and why some are left alone
+
+everything else: ichor --help --all
+
+""")
+        assert say("-h", "")? == say("--help", "")?
+        let (status, all) = say("--help --all", "")?
+        for word in ["ichor scan <folder>", "--only npm", "--exclude npm", "--json", "ichor plan", "ichor clean --plan <id>", "ichor --version", "exit codes"] { assert all.contains(word) }
+        assert status == 0 && all == std.text.ascii_lower_str(all) && say("--all", "")?.0 == 2 && say("scan --all", "")?.0 == 2
         assert say("--version", "")?.1 == "ichor 0.1.0\n"
         for bad in ["clean app", "undo now", "scan /Users/me/code --jsno", "clean --force", "a b", "undo --json"] {
             let (status, out) = say(bad, "move\n")?

@@ -89,7 +89,7 @@ test "clean --verbose names every folder and how to get it back" {
         add_mixed_home()?
         std.sys.write_text("/Users/me/code/app/yarn.lock", "react@^19:\n  version \"19.0.0\"\n")?
         let text = say("clean --verbose", "")?.1
-        assert text.contains("\n   2 bytes  ~/code/app/node_modules           147 days ago  get it back: unclear\n   2 bytes  ~/code/clients/chat/node_modules  147 days ago  get it back: npm ci\n\n")
+        assert text.contains("\n   2 bytes  ~/code/app/node_modules           147 days ago  unclear how to get it back\n   2 bytes  ~/code/clients/chat/node_modules  147 days ago  npm ci\n\n")
         assert !text.contains("album")
     }
 }
@@ -103,7 +103,7 @@ test "with nothing to clean there is no list, and it says so" {
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
             let (status, out) = say("clean --verbose", "")?
-            assert status == 3 && out.contains("\nnothing to clean in what could be read - <0.1s\n") && out.contains("\n  ~/code/locked: permission denied\n")
+            assert status == 3 && out.starts_with("nothing to clean in what could be read\n\n") && out.contains("\n  ~/code/locked: permission denied\n")
         } }
     }
 }
@@ -126,6 +126,6 @@ test "scan and clean always agree on the number" {
         let first = say("scan", "")?.1.split("\n")[0].clone()
         assert first == "16 bytes can be cleaned" && say("clean", "n\n")?.1.starts_with("$first\n")
         let closing = "\nleft alone: 7 bytes in 1 item\n\n16 bytes can be cleaned - 3 items - <0.1s\n"
-        assert say("scan --verbose", "")?.1.ends_with(closing) && say("clean --verbose", "n\n")?.1.contains("\nleft alone: 7 bytes in 1 item\n\n16 bytes can be cleaned - 3 items - <0.1s\n")
+        assert say("scan --verbose", "")?.1.ends_with(closing) && say("clean --verbose", "n\n")?.1.contains("\n\n16 bytes can be cleaned - 3 items - <0.1s\n") && !say("clean --verbose", "n\n")?.1.contains("left alone")
     }
 }

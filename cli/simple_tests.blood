@@ -36,7 +36,7 @@ test "what couldn't be read is one line, and --verbose names it" {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
-            let missed = "1 item couldn't be read, so there may be more. see which: ichor scan --verbose\n"
+            let missed = "\n1 item couldn't be read, so there may be more. see which: ichor scan --verbose\n"
             assert say("scan", "")? == (3, "4 bytes can be cleaned\n\n  4 bytes  old project packages\n\nrun ichor clean\n$missed")
             assert say("clean", "n\n")?.1.ends_with(missed)
             let text = say("scan --verbose", "")?.1

@@ -42,7 +42,7 @@ test "people get the same short page, and the next step" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_planned_home()?
         let (status, out) = say("plan --only npm", "")?
-        assert status == 0 && out.starts_with("12 bytes can be cleaned\n\n  12 bytes  package caches\n\ngood once, for 15 minutes: ichor clean --plan ")
+        assert status == 0 && out.starts_with("12 bytes can be cleaned\n\n  12 bytes  npm cache\n\ngood once, for 15 minutes: ichor clean --plan ")
         assert say("plan --only uv", "")? == (0, "nothing found\n\nlook further: ichor scan --deep\n") && new_plan("--only uv")?.id == ""
         assert !say("--help", "")?.1.contains("ichor plan")
     }

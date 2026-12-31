@@ -22,7 +22,7 @@ pub fn Report.summary(report: Report, s: Style) -> str {
     for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
     for g in groups {
         let size = human_size(g.bytes)
-        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${paint(s, .Dim, short_name(g.kind))}\n")
+        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${paint(s, .Dim, asked_name(batch, g.kind))}\n")
     }
     out
 }
@@ -119,6 +119,18 @@ priv fn kind_name(kind: str) -> str {
     if kind == AI_SESSIONS { return "ai sessions" }
     if kind == AI_MODELS { return "ai models" }
     std.text.escape_term_hazards(kind)
+}
+
+/// What to call `kind` in `batch`. Somebody who filtered down to one tool gets that tool's name back.
+priv fn asked_name(batch: Report, kind: str) -> str {
+    if kind != PACKAGE_CACHE || batch.only.is_empty() { return short_name(kind) }
+    let owner = ""
+    for item in batch.items {
+        if item.kind != kind { continue }
+        if owner != "" && owner != item.owner { return short_name(kind) }
+        owner = item.owner.clone()
+    }
+    "${std.text.escape_term_hazards(owner)} cache"
 }
 
 /// The same for a list that only holds what clean would take.

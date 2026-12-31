@@ -120,7 +120,7 @@ test "clean moves npm's cache and nothing beside it, and undo brings it back" {
         add_npm_cache("/Users/me")?
         add_neighbors()?
         let (status, out) = say("clean --verbose", "y\n")?
-        assert status == 0 && out.starts_with("would go to the trash:\n  13 bytes  ~/.npm/_cacache                   400 days ago  get it back: npm fills it again\n")
+        assert status == 0 && out.starts_with("would go to the trash:\n  13 bytes  ~/.npm/_cacache                   400 days ago  refills itself\n")
         assert !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("/Users/me/.Trash/.npm/content-v2/sha512/aa/0f/c0ffee")?
         assert std.sys.Fs.read_text("/Users/me/.npmrc")? == "login" && std.sys.Fs.exists("/Users/me/.npm/_logs/today.log")?
         assert say("undo", "")?.0 == 0 && std.sys.Fs.read_text("$CACHE/index-v5/bb/1e/beef")? == "xx"
@@ -231,7 +231,7 @@ test "clean moves bun's cache and nothing beside it, and undo brings it back" {
         let item = scanned()?.items[0].clone()
         assert item.kind == "package_cache" && item.owner == "bun" && item.path == ".bun/install/cache" && item.bytes == 30
         assert item.evidence == [".bun/install/cache/02b5f9d5deabbc9a.npm"] && item.contents_checked && item.strays.is_empty()
-        assert say("clean --verbose", "n\n")?.1.contains("  400 days ago  get it back: bun fills it again\n")
+        assert say("clean --verbose", "n\n")?.1.contains("  400 days ago  refills itself\n")
         assert say("clean", "y\n")? == (0, "46 bytes can be cleaned\n\n  42 bytes  package caches\n   4 bytes  old project packages\n\nmove to the trash? [y/N] \n46 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
         assert !std.sys.Fs.exists(BUN)? && std.sys.Fs.read_text("/Users/me/.bun/bin/bun")? == "program"
         assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$BUN/react@19.0.0@@@1/index.js")?

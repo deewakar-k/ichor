@@ -166,6 +166,6 @@ elsewhere: ichor scan <folder>
         // JSON always has everything, so it's the same either way.
         assert say("scan --json --verbose", "")? == say("scan --json", "")?
         for bad in ["undo --verbose", "clean app /Users/me/code --verbose", "--help --verbose"] { assert say(bad, "move\n")?.0 == 2 }
-        assert std.sys.Fs.exists(APP)? && say("--help", "")?.1.contains("ichor scan --verbose")
+        assert std.sys.Fs.exists(APP)? && say("--help", "")?.1.contains("--verbose")
     }
 }
