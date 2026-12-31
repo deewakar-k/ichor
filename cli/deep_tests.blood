@@ -12,14 +12,12 @@ priv fn add_neglected_home() needs { std.sys.Env.TestControl, std.sys.Fs, std.sy
     put("/Users/me/.ollama/models/blob", "0123456789")?
 }
 
-const LOOKING: str = "looking further...\r                  \r"
-
 test "deep finds the forgotten projects, once each, and nothing in closed places" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_neglected_home()?
         assert found_by("scan")? == "/Users/me: code/app, code/clients/chat, npm, ollama"
         assert found_by("scan --deep")? == "/Users/me: Desktop/demo, Documents/2021/portfolio, Documents/2021/portfolio/packages/theme, Old Stuff/shop, code/app, code/clients/chat, npm, ollama, you"
-        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\npackage caches         12 bytes\nold project packages   10 bytes\n\nrun ichor clean --deep\n$LOOKING")
+        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\npackage caches         12 bytes\nold project packages   10 bytes\n\nrun ichor clean --deep\n")
         assert say("--deep", "")? == say("scan --deep", "")?
         let text = say("scan --deep --verbose", "")?.1
         assert text.contains("\nfound by looking further: 12 bytes in 4 items\n") && text.contains("  ~/Desktop/demo/node_modules                             400 days ago  1 thing inside may be yours\n")
@@ -48,8 +46,6 @@ test "deep needs no folder and goes with scan and clean only" {
         set_up()?
         for bad in ["scan /Users/me/code --deep", "undo --deep", "--help --deep", "--version --deep"] { assert say(bad, "y\n")? == (2, "that isn't something ichor understands. try: ichor --help\n") }
         assert say("--help", "")?.1.contains("--deep")
-        std.sys.Stdio.Capture.set_tty(false)
-        assert !say("scan --deep", "")?.1.contains("looking")
     }
 }
 

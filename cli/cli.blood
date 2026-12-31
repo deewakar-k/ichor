@@ -184,10 +184,7 @@ priv fn scan(named: Option<str>, options: Options) -> u8 needs { std.sys.Clock, 
             return 1
         }
         let reach = reach_of(options, options.json || options.verbose || ichor.asks_for_shown(options.only))
-        say_looking(options, true)?
-        let found = ichor.report_on_home(home, reach)?
-        say_looking(options, false)?
-        found
+        look_at_home(home, reach, may_spin(options.json), false)?.report
     }
     report.narrow(options.only, options.excluded)
     report.judge(std.sys.Clock.wall(), ichor.home_folder())
@@ -208,16 +205,9 @@ priv fn repeated(options: Options) -> str {
     out
 }
 
-/// A deep scan can take a while, so on a terminal it says what it is doing, and wipes that line when it is done.
-priv fn say_looking(options: Options, starts: bool) needs { std.sys.Stdio } fails { std.sys.IoError } {
-    if options.deep && std.sys.Stdio.is_tty(2) { std.sys.Stdio.write_err_bytes(if starts { "looking further..." } else { "\r                  \r" })? }
-}
-
 /// A close look at everything a clean may take from `home`, judged.
-priv fn look_closely(home: str, options: Options) -> ichor.Looked needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Apps, ichor.Shelves } fails { std.sys.IoError, ichor.NotDirectory } {
-    say_looking(options, true)?
-    let looked = ichor.look_closely_at_home(home, reach_of(options, false))?
-    say_looking(options, false)?
+priv fn look_closely(home: str, options: Options) -> ichor.Looked needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Apps, ichor.Shelves } fails { std.sys.IoError, ichor.NotDirectory } {
+    let looked = look_at_home(home, reach_of(options, false), may_spin(options.json), true)?
     looked.report.narrow(options.only, options.excluded)
     looked.report.judge(std.sys.Clock.wall(), home)
     looked

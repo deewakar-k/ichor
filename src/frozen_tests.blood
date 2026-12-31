@@ -194,7 +194,7 @@ test "ichor's own moves don't make the next project look used, and somebody else
             std.sys.write_text("$home/code/app/.next/build-manifest.json", "")?
             make_old("$home/code")?
             let now = std.sys.Clock.wall()
-            let looked = look_closely_at_home(home, Reach { deep: false, everything: false, only: [], excluded: [] })?
+            let looked = look_at_home(home, Reach { deep: false, everything: false, only: [], excluded: [] }, true)?
             looked.report.judge(now, home)
             let batch = looked.freeze()
             assert batch.len() == 3 && batch[0].item.owner == "code/app/packages/app"
@@ -211,7 +211,7 @@ test "what changed right after ichor looked is never moved, even before the ques
         provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
             make_named("a")?
             make_named("b")?
-            let looked = look_closely_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
+            let looked = look_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] }, true)?
             looked.report.judge(today(), "/Users/me")
             let react = "${modules_of("a")}/react"
             match what {
@@ -234,7 +234,7 @@ test "what couldn't be read in full has no picture, so it can't be frozen even i
         make_named("b")?
         std.sys.Fs.make_dir_all("${modules_of("a")}/react/locked")?
         provide { LockedInReport, OneByOne } {
-            let looked = look_closely_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
+            let looked = look_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] }, true)?
             for i in 0..looked.report.items.len() { looked.report.items[i].left_alone = .None }
             let batch = looked.freeze()
             assert batch.len() == 1 && batch[0].item.owner == "code/b"
@@ -280,7 +280,7 @@ test "a code folder replaced by a link is noticed, even when everything inside i
 test "a second look accepts no proof from the home folder either" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_named("a")?
-        let looked = look_closely_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] })?
+        let looked = look_at_home("/Users/me", Reach { deep: false, everything: false, only: [], excluded: [] }, true)?
         looked.report.judge(today(), "/Users/me")
         let batch = looked.freeze()
         std.sys.Fs.rename("/Users/me/code/a/package-lock.json", "/Users/me/package-lock.json")?

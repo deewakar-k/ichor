@@ -17,7 +17,7 @@ test "every page has an empty line above it and a margin on the left" {
         assert seen("clean", "n\n")? == "\n  4 bytes can be cleaned\n\n  old project packages   4 bytes\n\n  move to the trash? [y/N] \n  nothing moved\n"
         assert seen("undo", "")? == "\n  nothing has been cleaned yet\n"
         assert seen("--version", "")? == "\n  ichor 0.1.0\n"
-        assert seen("scan --deep", "")?.ends_with("  looking further...\r                    \r")
+        assert with_margin("\r| looking") == "\r  | looking"
         for command in ["scan", "scan --verbose", "scan --deep --verbose", "clean --verbose", "--help", "--help --all", "claen", "scan --only nmp", "scan /nowhere", "clean --plan 1", "undo"] {
             let text = seen(command, "n\n")?
             assert text.starts_with("\n  ") && !text.starts_with("\n\n")

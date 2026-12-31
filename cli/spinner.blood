@@ -1,0 +1,43 @@
+/// Shows that ichor is still working, on a terminal only.
+namespace ichor.cli
+
+/// A look that is over before this shows no spinner at all, so nothing flickers.
+const QUIET_NS: u64 = 100_000_000
+const TURN_NS: u64 = 80_000_000
+
+/// Whether a person is there to see a spinner, on a terminal that can wipe it again.
+priv fn may_spin(json: bool) -> bool needs { std.sys.Env, std.sys.Stdio } {
+    let terminal = std.sys.Env.var("TERM") ?? ""
+    !json && std.sys.Stdio.is_tty(2) && terminal != "" && terminal != "dumb"
+}
+
+/// Looks at the home folder while a spinner turns, if `spin`. It is wiped before this returns, also when
+/// looking fails. With `keep`, everything seen is remembered for a clean.
+priv fn look_at_home(home: str, reach: ichor.Reach, spin: bool, keep: bool) -> ichor.Looked needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Apps, ichor.Shelves } fails { std.sys.IoError, ichor.NotDirectory } {
+    if !spin { return ichor.look_at_home(home, reach, keep)? }
+    let text = if reach.deep { "looking further" } else { "looking" }
+    let s = style()
+    let done = std.sync.WaitFlag.new()
+    scope {
+        let turning = fork { turn(text, s, done) }
+        defer std.tasks.Task.join_ok(move turning)
+        defer done.notify_all()
+        ichor.look_at_home(home, reach, keep)?
+    }
+}
+
+/// Draws until `done`, and then wipes what it drew.
+priv fn turn(text: str, s: ichor.Style, done: std.sync.WaitFlag) needs { std.sys.Stdio } {
+    if done.wait_timeout(QUIET_NS) { return }
+    let n: u64 = 0
+    loop {
+        // One that can't be drawn is no reason to stop looking.
+        if !draw(ichor.spinner(n, text, s)) { return }
+        if done.wait_timeout(TURN_NS) { break }
+        n += 1
+    }
+    let _ = draw("${std.text.repeat(" ", text.len() + 2)}\r")
+}
+
+/// Writes `text` over the current line, and says whether that worked.
+priv fn draw(text: str) -> bool needs { std.sys.Stdio } { (try std.sys.Stdio.write_err_bytes("\r$text")).is_ok() }

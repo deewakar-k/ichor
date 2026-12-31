@@ -74,9 +74,9 @@ test "the report never depends on which worker was faster" {
         std.sys.Fs.make_dir_all("/Users/me")?
         make_varied_home()?
         provide { LockedInReport, OneByOne } {
-            let first = report_on_home("/Users/me", Reach { deep: true, everything: true, only: [], excluded: [] })?
+            let first = look_at_home("/Users/me", Reach { deep: true, everything: true, only: [], excluded: [] }, false)?.report
             assert first.items.len() == 11 && first.issues.len() == 18 && first.protected.len() == 9 && first.items[0].strays.len() > 9
-            for _ in 0..25u64 { assert report_on_home("/Users/me", Reach { deep: true, everything: true, only: [], excluded: [] })?.to_json_line() == first.to_json_line() }
+            for _ in 0..25u64 { assert look_at_home("/Users/me", Reach { deep: true, everything: true, only: [], excluded: [] }, false)?.report.to_json_line() == first.to_json_line() }
         }
     }
 }
@@ -86,6 +86,6 @@ test "with nothing to look at, nobody waits" {
         let finds = send_out(Tour { home: "/Users/me", known: [], ours: [], keep: false }, [], no_finds())
         assert finds.tallies.is_empty() && finds.arrivals.is_empty()
         std.sys.Fs.make_dir_all("/Users/me")?
-        assert report_on_home("/Users/me", Reach { deep: false, everything: false, only: ["npm"], excluded: ["npm"] })?.items.is_empty()
+        assert look_at_home("/Users/me", Reach { deep: false, everything: false, only: ["npm"], excluded: ["npm"] }, false)?.report.items.is_empty()
     }
 }

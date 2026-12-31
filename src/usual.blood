@@ -108,16 +108,8 @@ priv fn add_known(mut report: Report, tour: Tour, finds: Finds) needs { Apps } {
 
 /// Scans the usual code folders and the known caches in `home`, and as much else as `reach` says. Each code
 /// folder is scanned as if it had been named, so nothing in `home` itself counts as proof. Paths in the
-/// report are relative to `home`.
-pub fn report_on_home(home: str, reach: Reach) -> Report needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
-    let Looked { report, .. } = look_at_home(home, reach, false)?
-    report
-}
-
-/// The same report, with a picture of everything that was measured, for a clean.
-pub fn look_closely_at_home(home: str, reach: Reach) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } { look_at_home(home, reach, true)? }
-
-priv fn look_at_home(home: str, reach: Reach, keep: bool) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
+/// report are relative to `home`. With `keep`, there is also a picture of everything measured, for a clean.
+pub fn look_at_home(home: str, reach: Reach, keep: bool) -> Looked needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
     let top = real_folder(home)?
     let tour = Tour { home: home.clone(), known: known_places(reach), ours: [], keep }
     let errands: Vec<Errand> = [.Visit { number } for number in 0..tour.known.len()]

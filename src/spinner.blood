@@ -1,0 +1,11 @@
+/// Draws one turn of the spinner. Pure text.
+namespace ichor
+
+const TURNS: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+const PLAIN_TURNS: [str; 4] = ["|", "/", "-", "\\"]
+
+/// The spinner after `n` turns, with `text` beside it.
+pub fn spinner(n: u64, text: str, s: Style) -> str {
+    let sign = if s.unicode { TURNS[n % 10] } else { PLAIN_TURNS[n % 4] }
+    "${paint(s, .Brand, sign)} ${paint(s, .Dim, text)}"
+}
