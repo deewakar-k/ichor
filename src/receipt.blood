@@ -160,32 +160,52 @@ priv fn identity(path: str) -> Option<std.sys.FileId> needs { std.sys.Fs } {
 pub fn receipt_page(receipt: Receipt, s: Style, home: str) -> str {
     let out = ""
     let moved: u64 = 0
-    for line in receipt.lines { if line.outcome is .Moved(_) { moved += 1 } }
-    for heading in ["moved to the trash", "skipped", "failed, and still where it was", "unclear, please look"] {
-        let found: Vec<(str, str)> = []
-        for line in receipt.lines {
-            let note = match line.outcome {
-                .Moved { landed } => if heading == "moved to the trash" && receipt.problem is .Some(_) { "now at $landed" } else { continue },
-                .Skipped { reason } => if heading == "skipped" { reason.clone() } else { continue },
-                .Failed { reason } => if heading == "failed, and still where it was" { reason.clone() } else { continue },
-                .Unclear { reason } => if heading == "unclear, please look" { reason.clone() } else { continue },
-            }
-            found.push((from_home(line.path, home), std.text.escape_term_hazards(note)))
-        }
-        if found.is_empty() { continue }
-        out.push("${paint(s, .Warn, "$heading:")}\n")
-        let column = name_column([f.0.clone() for f in found])
-        for (path, note) in found { out.push("  ${padded(path, column)}  ${paint(s, .Dim, note)}\n") }
-        out.push("\n")
+    let places: Vec<(str, str)> = []
+    for line in receipt.lines {
+        let .Moved { landed } = line.outcome else { continue }
+        moved += 1
+        places.push((line.path.clone(), "now at $landed"))
     }
-    if receipt.problem is .Some(problem) { out.push("${paint(s, .Warn, problem)}\n\n") }
+    // Without a record, this page is the only place that says where a folder went.
+    if receipt.problem is .Some(_) { push_noted(mut out, "moved to the trash", places, s, home) }
+    push_trouble(mut out, receipt, "failed, and still where it was", s, home)
     if moved == 0 {
-        out.push(if unsure(receipt) { "ichor can't tell where it is now. look in its old place and in the trash.\n" } else { "nothing moved.\n" })
+        out.push(if unsure(receipt) { UNSURE } else { "nothing moved.\n" })
         return out
     }
     out.push("${label("moved", s)} ${paint(s, .Key, human_size(receipt.moved_bytes))} in ${counted(moved, "item")}\n\n")
     out.push("run ichor undo to put it back. the space is free once you empty the trash.\n")
     out
+}
+
+const UNSURE: str = "ichor can't tell where it is now. look in its old place and in the trash.\n"
+
+/// Everything in `receipt` that didn't go to plan, then any problem that ended it early.
+priv fn push_trouble(mut out: str, receipt: Receipt, failure: str, s: Style, home: str) {
+    let skipped: Vec<(str, str)> = []
+    let failed: Vec<(str, str)> = []
+    let unclear: Vec<(str, str)> = []
+    for line in receipt.lines {
+        match line.outcome {
+            .Moved(_) => {},
+            .Skipped { reason } => skipped.push((line.path.clone(), reason.clone())),
+            .Failed { reason } => failed.push((line.path.clone(), reason.clone())),
+            .Unclear { reason } => unclear.push((line.path.clone(), reason.clone())),
+        }
+    }
+    push_noted(mut out, "skipped", skipped, s, home)
+    push_noted(mut out, failure, failed, s, home)
+    push_noted(mut out, "unclear, please look", unclear, s, home)
+    if receipt.problem is .Some(problem) { out.push("${paint(s, .Warn, problem)}\n\n") }
+}
+
+/// A titled list of paths, each with a note. Prints nothing when there is nothing in it.
+priv fn push_noted(mut out: str, title: str, found: Vec<(str, str)>, s: Style, home: str) {
+    if found.is_empty() { return }
+    out.push("${paint(s, .Warn, "$title:")}\n")
+    let column = name_column([from_home(f.0, home) for f in found])
+    for (path, note) in found { out.push("  ${padded(from_home(path, home), column)}  ${paint(s, .Dim, std.text.escape_term_hazards(note))}\n") }
+    out.push("\n")
 }
 
 /// `path` starting at the home folder when it is in there, and safe to print.
@@ -194,45 +214,8 @@ priv fn from_home(path: str, home: str) -> str {
     if home != "" && path.starts_with("$home/") { "~${name[std.text.escape_term_hazards(home).len()..name.len()]}" } else { name }
 }
 
-const UNSURE: str = "\n  ichor can't tell where it is now. look in its old place and in the trash.\n\n"
-
 /// Whether something may have moved without ichor being able to confirm it.
 priv fn unsure(receipt: Receipt) -> bool {
     for line in receipt.lines { if line.outcome is .Unclear(_) { return true } }
     false
-}
-
-priv fn moved_any(receipt: Receipt) -> bool {
-    for line in receipt.lines { if line.outcome is .Moved(_) { return true } }
-    false
-}
-
-/// Every line of `receipt`, grouped by what happened, then any problem that ended it early.
-priv fn push_outcomes(mut out: str, receipt: Receipt, done: str, failure: str, s: Style) {
-    let moved: Vec<(str, str)> = []
-    let skipped: Vec<(str, str)> = []
-    let failed: Vec<(str, str)> = []
-    let unclear: Vec<(str, str)> = []
-    for line in receipt.lines {
-        let path = std.text.escape_term_hazards(line.path)
-        match line.outcome {
-            // Without a record, this page is the only place that says where the folder went.
-            .Moved { landed } => moved.push((path, if receipt.problem is .Some(_) { "${human_size(line.bytes)}, now at ${std.text.escape_term_hazards(landed)}" } else { human_size(line.bytes) })),
-            .Skipped { reason } => skipped.push((path, std.text.escape_term_hazards(reason))),
-            .Failed { reason } => failed.push((path, std.text.escape_term_hazards(reason))),
-            .Unclear { reason } => unclear.push((path, std.text.escape_term_hazards(reason))),
-        }
-    }
-    push_group(mut out, done, moved, .Dim, s)
-    push_group(mut out, "skipped", skipped, .Warn, s)
-    push_group(mut out, failure, failed, .Warn, s)
-    push_group(mut out, "unclear, please look", unclear, .Warn, s)
-    if receipt.problem is .Some(problem) { out.push("\n  ${paint(s, .Warn, problem)}\n") }
-}
-
-/// A titled list of paths, each with a note. Prints nothing when there is nothing in it.
-priv fn push_group(mut out: str, title: str, lines: Vec<(str, str)>, ink: Ink, s: Style) {
-    if lines.is_empty() { return }
-    out.push("\n  ${paint(s, ink, title)}\n")
-    for (path, note) in lines { out.push("  $path   ${paint(s, .Dim, note)}\n") }
 }

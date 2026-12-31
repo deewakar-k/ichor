@@ -34,17 +34,17 @@ pub fn last_clean(home: str) -> LastClean needs { std.sys.Fs } {
 /// Whether the journal named `a` is newer than `b`. Longer numbers are later ones.
 priv fn later_id(a: str, b: str) -> bool { a.len() > b.len() || (a.len() == b.len() && a > b) }
 
-/// Puts back what the person agreed to in `agreed`, while holding the lock.
-pub fn undo(agreed: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
+/// Puts back what `expected`, the last clean, moved, while holding the lock.
+pub fn undo(expected: Journal, home: str) -> Receipt needs { std.sys.Fs, Trash } {
     let refusal = try {
         let held = take_lock(home)?
         defer std.sys.Fs.close_quiet(move held)
         // The journal is read again, now that nobody else can change it.
-        if last_clean(home) is .Found { journal } && journal.id == agreed.id { return undo_alone(journal.clone(), home) }
+        if last_clean(home) is .Found { journal } && journal.id == expected.id { return undo_alone(journal.clone(), home) }
         "something else was cleaned in the meantime. look again before undoing"
     } catch { Locked { reason } => reason.clone() }
-    let lines = [ReceiptLine { path: e.path.clone(), bytes: e.bytes, outcome: .Skipped { reason: refusal.clone() } } for e in agreed.entries if e.state is .Moved(_)]
-    Receipt { complete: false, moved_bytes: 0, journal: agreed.id.clone(), problem: .Some(refusal), lines }
+    let lines = [ReceiptLine { path: e.path.clone(), bytes: e.bytes, outcome: .Skipped { reason: refusal.clone() } } for e in expected.entries if e.state is .Moved(_)]
+    Receipt { complete: false, moved_bytes: 0, journal: expected.id.clone(), problem: .Some(refusal), lines }
 }
 
 /// Puts back everything `journal` moved, last one first. `Moved` in the receipt means put back.
@@ -115,22 +115,30 @@ priv fn put_back(entry: JournalEntry, landed: str) -> Outcome needs { std.sys.Fs
     .Unclear { reason: "it left the trash, but it isn't in its old place" }
 }
 
-/// The receipt of an undo, for a person to read.
-pub fn undo_page(receipt: Receipt, s: Style) -> str {
-    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "undo")}\n"
-    push_outcomes(mut out, receipt, "put back", "failed, and still in the trash", s)
-    if !moved_any(receipt) {
-        out.push(if unsure(receipt) { UNSURE } else { "\n  nothing was put back.\n\n" })
-    } else {
-        out.push("\n  ${paint(s, .Key, human_size(receipt.moved_bytes))} is back where it was.\n\n")
-    }
-    out
-}
+/// Folders an undo names before the rest are only counted.
+const BACK_SHOWN: u64 = 10
 
-/// What `undo` would put back, for a person to read before saying yes.
-pub fn undo_preview(journal: Journal, s: Style) -> str {
-    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "undo the last clean")}\n"
-    let lines = [(std.text.escape_term_hazards(e.path), human_size(e.bytes)) for e in journal.entries if e.state is .Moved(_)]
-    push_group(mut out, "would come back from the trash", lines, .Dim, s)
+/// The receipt of an undo, for a person to read.
+pub fn undo_page(receipt: Receipt, s: Style, home: str) -> str {
+    let out = ""
+    let back = [l.clone() for l in receipt.lines if l.outcome is .Moved(_)]
+    if !back.is_empty() {
+        out.push("${label("put back", s)}\n")
+        let widest: u64 = 0
+        for line in back { widest = std.num.max(widest, human_size(line.bytes).len()) }
+        for i in 0..std.num.min(back.len(), BACK_SHOWN) {
+            let size = human_size(back[i].bytes)
+            out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${from_home(back[i].path, home)}\n")
+        }
+        if back.len() > BACK_SHOWN { out.push("  ${paint(s, .Dim, "and ${back.len() - BACK_SHOWN} more")}\n") }
+        out.push("\n")
+    }
+    push_trouble(mut out, receipt, "failed, and still in the trash", s, home)
+    if back.is_empty() {
+        out.push(if unsure(receipt) { UNSURE } else { "nothing put back.\n" })
+        return out
+    }
+    let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
+    out.push("${paint(s, .Key, human_size(receipt.moved_bytes))} back in place$dot${counted(back.len(), "item")}\n")
     out
 }

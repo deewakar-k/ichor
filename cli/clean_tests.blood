@@ -38,7 +38,7 @@ test "yes moves exactly the list, and undo brings it back" {
             assert !std.sys.Fs.exists(APP)? && !std.sys.Fs.exists(CHAT)?
             assert std.sys.Fs.exists("/Users/me/.Trash/app/react/package.json")? && std.sys.Fs.exists("/Users/me/.Trash/chat/react/package.json")?
             assert std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")? && std.sys.Fs.exists("$CACHE/content-v2")?
-            assert say("undo", "undo\n")?.0 == 0 && std.sys.Fs.exists("$APP/react/package.json")? && std.sys.Fs.exists(CHAT)?
+            assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$APP/react/package.json")? && std.sys.Fs.exists(CHAT)?
         }
     }
 }

@@ -153,23 +153,31 @@ test "the undo receipt says where things are" {
             line("/Users/me/code/b/node_modules", 10, .Skipped { reason: "there is a new one in its place. the old one is still in the trash" }),
         ],
     }
-    assert undo_page(r, plain()) == """
+    assert undo_page(r, plain(), "/Users/me") == """
+put back:
+  5.2 MB  ~/code/old/node_modules
 
-  ichor   undo
+skipped:
+  ~/code/b/node_modules  there is a new one in its place. the old one is still in the trash
 
-  put back
-  /Users/me/code/old/node_modules   5.2 MB
-
-  skipped
-  /Users/me/code/b/node_modules   there is a new one in its place. the old one is still in the trash
-
-  5.2 MB is back where it was.
-
+5.2 MB back in place · 1 item
 
 """
     r.lines = [r.lines[1].clone()]
-    assert undo_page(r, plain()).ends_with("  nothing was put back.\n\n")
+    assert undo_page(r, plain(), "").ends_with("\nnothing put back.\n")
+    r.lines[0].outcome = .Unclear { reason: "?" }
+    assert undo_page(r, plain(), "").ends_with("\nichor can't tell where it is now. look in its old place and in the trash.\n")
+    r.lines[0].outcome = .Failed { reason: "x\u{1b}[2J" }
+    r.problem = .Some("ichor couldn't record its last step, so it stopped")
+    let page = undo_page(r, plain(), "")
+    assert page.starts_with("failed, and still in the trash:\n") && !page.contains("\u{1b}") && page.contains("\nichor couldn't record its last step, so it stopped\n")
     // A folder of empty files is still a folder that moved.
     let empty = Receipt { complete: true, moved_bytes: 0, journal: "1", problem: .None, lines: [line("/x", 0, .Moved { landed: "/x" })] }
-    assert undo_page(empty, plain()).ends_with("  0 bytes is back where it was.\n\n")
+    assert undo_page(empty, plain(), "").ends_with("\n0 bytes back in place · 1 item\n")
+}
+
+test "a long undo names ten folders and counts the rest" {
+    let r = Receipt { complete: true, moved_bytes: 12, journal: "1", problem: .None, lines: [line("/x/${i + 10}", 1, .Moved { landed: "" }) for i in 0..12u64] }
+    let page = undo_page(r, plain(), "")
+    assert page.contains("  1 byte  /x/19\n  and 2 more\n") && !page.contains("/x/20") && page.ends_with("\n12 bytes back in place · 12 items\n")
 }

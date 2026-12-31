@@ -9,7 +9,7 @@ const HELP: str = """
 
   ichor scan              show what takes up space. plain ichor does the same
   ichor clean             move what can be made again to the trash, after one question
-  ichor undo              put back the last clean
+  ichor undo              put the last clean back. it never replaces anything new
 
   scan looks at package caches and the usual code folders in your home folder,
   wherever you are.
@@ -151,6 +151,7 @@ priv fn clean(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.F
 /// Whether someone can read the question and type the answer.
 priv fn person_present() -> bool needs { std.sys.Stdio } { std.sys.Stdio.is_tty(0) && std.sys.Stdio.is_tty(1) }
 
+/// Puts the last clean back without asking, because it never replaces anything.
 priv fn undo() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError } {
     if !person_present() {
         std.sys.Stdio.eprintln("undo needs a person at a terminal")
@@ -163,13 +164,8 @@ priv fn undo() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash
             1
         },
         .Found { journal } => {
-            std.sys.Stdio.write_out(ichor.undo_preview(journal, style()))?
-            if !agreed("undo", "to confirm")? {
-                std.sys.Stdio.write_out("\n  nothing was put back.\n\n")?
-                return 1
-            }
             let receipt = ichor.undo(journal, home)
-            std.sys.Stdio.write_out(ichor.undo_page(receipt, style()))?
+            std.sys.Stdio.write_out(ichor.undo_page(receipt, style(), home))?
             status_of(receipt)
         },
     }
@@ -181,12 +177,6 @@ priv fn status_of(receipt: ichor.Receipt) -> u8 {
     if receipt.complete && receipt.problem is .None { return 0 }
     for line in receipt.lines { if line.outcome is .Moved(_) || line.outcome is .Unclear(_) { return 3 } }
     1
-}
-
-/// Asks the person to type `word`, exactly. Anything else, even just enter, means no.
-priv fn agreed(word: str, why: str) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
-    std.sys.Stdio.write_out("\n  type $word $why, or press enter to stop: ")?
-    typed_line()? == .Some(word.clone())
 }
 
 /// What the person typed before pressing enter, or `None` when the input ended without it, because then

@@ -59,19 +59,47 @@ test "looking: a scan, for people and for programs" {
     }
 }
 
-test "undo moves only after the exact word, and only once" {
+test "undo puts the last clean back without asking, and only once" {
+    // Whatever is waiting at the keyboard makes no difference.
+    for typed in ["", "\n", "n\n"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            assert say("undo", "")? == (1, "nothing has been cleaned yet\n")
+            assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists(APP)?
+            assert say("undo", typed)? == (0, """
+put back:
+  2 bytes  ~/code/clients/chat/node_modules
+  2 bytes  ~/code/app/node_modules
+
+4 bytes back in place - 2 items
+
+""")
+            assert std.sys.Fs.exists("$APP/react/package.json")? && std.sys.Fs.exists("/Users/me/code/clients/chat/node_modules/react")?
+            assert say("undo", typed)? == (1, "the last clean was already undone\n")
+            assert std.sys.Fs.exists("$APP/react/package.json")?
+        }
+    }
+}
+
+test "undo never replaces something new, says so, and can finish later" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
-        assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists(APP)?
-        for typed in ["\n", "", "undo", "y\n", "UNDO\n"] {
-            let (kept, no) = say("undo", typed)?
-            assert kept == 1 && no.contains(APP) && no.contains("  nothing was put back.\n") && !std.sys.Fs.exists(APP)?
-        }
-        let (back, yes) = say("undo", "undo\n")?
-        assert back == 0 && yes.contains("  type undo to confirm, or press enter to stop: ") && yes.contains("  put back\n")
-        assert std.sys.Fs.exists("$APP/react/package.json")?
-        let (again, nothing) = say("undo", "")?
-        assert again == 1 && nothing == "the last clean was already undone\n"
+        assert say("clean", "y\n")?.0 == 0
+        std.sys.Fs.make_dir_all("$APP/installed-again")?
+        assert say("undo", "")? == (3, """
+put back:
+  2 bytes  ~/code/clients/chat/node_modules
+
+skipped:
+  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash
+
+2 bytes back in place - 1 item
+
+""")
+        assert say("undo", "")? == (1, "skipped:\n  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash\n\nnothing put back.\n")
+        assert std.sys.Fs.exists("$APP/installed-again")? && std.sys.Fs.exists("/Users/me/.Trash/app/react")?
+        std.sys.Fs.rename(APP, "/Users/me/aside")?
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$APP/react/package.json")?
     }
 }
 
@@ -81,7 +109,7 @@ test "without a person at a terminal, clean and undo refuse before asking" {
         std.sys.Stdio.Capture.set_tty(false)
         let (status, out) = say("clean", "y\n")?
         assert status == 1 && out == "clean needs a person at a terminal. to only look, use: ichor scan\n"
-        let (undo_status, undo_out) = say("undo", "undo\n")?
+        let (undo_status, undo_out) = say("undo", "")?
         assert undo_status == 1 && undo_out == "undo needs a person at a terminal\n"
         assert std.sys.Fs.exists(APP)?
         assert say("clean --json", "y\n")?.0 == 2
@@ -163,8 +191,8 @@ test "when ichor can't tell where a folder went, it doesn't say nothing moved" {
         set_up()?
         provide { PretendTrash } { assert say("clean", "y\n")?.0 == 0 }
         provide { MuddledTrash } {
-            let (status, out) = say("undo", "undo\n")?
-            assert out.contains("  unclear, please look\n") && !out.contains("nothing was put back")
+            let (status, out) = say("undo", "")?
+            assert out.contains("unclear, please look:\n") && !out.contains("nothing put back")
             assert status == 3
         }
     }
