@@ -2,15 +2,20 @@
 /// the tool didn't put there. Read-only.
 namespace ichor
 
-/// Where npm and Bun keep their caches, unless their settings say otherwise. Logins, settings and the
-/// tools themselves can sit right beside these, so only these exact folders are ever looked at.
-const NPM_CACHE: str = ".npm/_cacache"
-const BUN_CACHE: str = ".bun/install/cache"
+/// Where each tool keeps its cache, unless its settings say otherwise. Logins, settings and the tools
+/// themselves can sit right beside these, so only these exact folders are ever looked at or moved.
+const CACHES: [(str, str); 2] = [("npm", ".npm/_cacache"), ("bun", ".bun/install/cache")]
+
+/// Whether `target` is the one folder where `tool` keeps its cache in `home`.
+priv fn is_cache_place(target: str, tool: str, home: str) -> bool {
+    if home == "/" || !home.starts_with("/") { return false }
+    for (name, path) in CACHES { if name == tool && target == "$home/$path" { return true } }
+    false
+}
 
 /// Adds every known cache in `home`, its real location, to `report`.
 priv fn add_caches(mut report: Report, home: str) needs { std.sys.Fs } {
-    add_cache(mut report, home, NPM_CACHE, "npm")
-    add_cache(mut report, home, BUN_CACHE, "bun")
+    for (tool, path) in CACHES { add_cache(mut report, home, path, tool) }
 }
 
 /// A report on nothing but the cache that `tool` keeps at `path` in `home`.
@@ -38,8 +43,7 @@ priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { s
         let size = tree_size(place)?
         for u in size.unmeasured { report.issues.push(Finding { path: std.path.relative(home, u.path), reason: u.reason.clone() }) }
         let complete = size.unmeasured.is_empty()
-        // Only npm's names are checked so far.
-        let strays = if tool == "npm" { npm_strays(place, size.marked)? } else { [] }
+        let strays = if tool == "npm" { npm_strays(place, size.marked)? } else { bun_strays(place)? }
         report.items.push(ReportItem {
             kind: PACKAGE_CACHE,
             path: path.clone(),
@@ -54,7 +58,7 @@ priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { s
             restore_folder: "",
             strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
             // Names count as checked only where everything could be read.
-            contents_checked: tool == "npm" && complete,
+            contents_checked: complete,
         })
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -68,8 +72,7 @@ priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { s
 /// characters, or nothing when there is none.
 priv fn bun_evidence(cache: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     for entry in real_folder(cache)?.entries {
-        let name = entry.name
-        if entry.kind == .File && name.len() == 20 && name.ends_with(".npm") && is_number(name[0..16], true) { return [name.clone()] }
+        if entry.kind == .File && is_bun_index(entry.name) { return [entry.name.clone()] }
     }
     []
 }
@@ -143,4 +146,48 @@ priv fn npm_strays(cache: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.F
 /// Adds the entry at `path`, unless it is Finder's own or was marked before.
 priv fn add_unnamed(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) {
     if entry.name != ".DS_Store" && !is_marked(entry.name) { strays.push(Stray { path: path.clone(), reason: "not named by npm" }) }
+}
+
+priv fn is_bun_index(name: str) -> bool { name.len() == 20 && name.ends_with(".npm") && is_number(name[0..16], true) }
+
+/// Whether Bun would give a package this name, like `react@19.0.0@@@1`. A package the person patched has
+/// `_patch_hash=` and a checksum after that.
+priv fn is_bun_package(name: str) -> bool {
+    let parts = name.split("@@@")
+    if parts.len() != 2 || parts[0] == "" { return false }
+    let ending = parts[1].split("_patch_hash=")
+    let patch_fits = ending.len() == 1 || (ending.len() == 2 && ending[1] != "" && is_number(ending[1], true))
+    ending[0] != "" && is_number(ending[0], false) && patch_fits
+}
+
+/// Everything in Bun's cache at `cache` that Bun didn't name. What is inside a package isn't judged,
+/// because packages bring files of every kind.
+priv fn bun_strays(cache: str) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let strays: Vec<Stray> = []
+    for entry in real_folder(cache)?.entries {
+        let path = std.path.join(cache, entry.name)
+        if entry.kind == .File && is_bun_index(entry.name) { continue }
+        if entry.kind == .Dir && entry.name.starts_with("@") && !is_bun_package(entry.name) {
+            // `@types` is a shelf of packages, not a package.
+            for inner in real_folder(path)?.entries { check_bun_entry(std.path.join(path, inner.name), inner, mut strays)? }
+        } else {
+            check_bun_entry(path, entry, mut strays)?
+        }
+    }
+    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
+    strays
+}
+
+/// Adds the entry at `path` unless it is a package, or a folder that only links to versions of one.
+priv fn check_bun_entry(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    if entry.name == ".DS_Store" || (entry.kind == .Dir && is_bun_package(entry.name)) { return }
+    if entry.kind != .Dir {
+        strays.push(Stray { path: path.clone(), reason: "not named by bun" })
+        return
+    }
+    for inner in real_folder(path)?.entries {
+        if inner.name != ".DS_Store" && !(inner.kind == .Symlink && is_bun_package(inner.name)) {
+            strays.push(Stray { path: std.path.join(path, inner.name), reason: "not named by bun" })
+        }
+    }
 }

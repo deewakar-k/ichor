@@ -206,20 +206,64 @@ priv fn add_bun_cache(home: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     std.sys.write_text("$home/.bun/install/cache/02b5f9d5deabbc9a.npm", "0123456789")?
 }
 
-test "bun's cache is shown in full, but not offered for cleaning yet" {
+/// The other shapes the real Bun 1.2.17 gives things in its cache.
+priv fn add_bun_shapes() needs { std.sys.Fs } fails { std.sys.IoError } {
+    for folder in ["@types/node@24.0.0@@@1", "@GH@someone-is-number-98e8ff1@@@1", "@T@55a80cc6eed2cd5c@@@1", "react@19.0.0-6b6f27d79dec3201@@@1", "dotenv@16.0.0@@@1_patch_hash=8da8b5c84ee59b39", "react", "@types/node"] {
+        std.sys.Fs.make_dir_all("$BUN/$folder")?
+    }
+    // Packages bring files of every kind, so what is inside one isn't judged by its name.
+    std.sys.write_text("$BUN/react@19.0.0@@@1/.env", "")?
+    std.sys.Fs.symlink("$BUN/react@19.0.0@@@1", "$BUN/react/19.0.0@@@1")?
+    std.sys.Fs.symlink("$BUN/@types/node@24.0.0@@@1", "$BUN/@types/node/24.0.0@@@1")?
+    std.sys.write_text("$BUN/.DS_Store", "")?
+}
+
+test "clean moves bun's cache and nothing beside it, and undo brings it back" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_bun_cache("/Users/me")?
+        add_bun_shapes()?
         // Bun itself, and the tools installed with it, live beside the cache.
         std.sys.Fs.make_dir_all("/Users/me/.bun/bin")?
         std.sys.write_text("/Users/me/.bun/bin/bun", "program")?
-        assert say("scan --verbose", "")?.1.starts_with("package caches: 42 bytes\n  30 bytes  ~/.bun/install/cache  400 days ago  only shown for now\n  12 bytes  ~/.npm/_cacache       400 days ago\n\n")
+        assert say("scan --verbose", "")?.1.starts_with("package caches: 42 bytes\n  30 bytes  ~/.bun/install/cache  400 days ago\n  12 bytes  ~/.npm/_cacache       400 days ago\n\n")
         let item = scanned()?.items[0].clone()
         assert item.kind == "package_cache" && item.owner == "bun" && item.path == ".bun/install/cache" && item.bytes == 30
-        assert item.evidence == [".bun/install/cache/02b5f9d5deabbc9a.npm"] && !item.contents_checked
-        assert say("scan", "")?.1.starts_with("16 bytes can be cleaned\n\n  12 bytes  package caches\n")
-        assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("$BUN/react@19.0.0@@@1/index.js")?
+        assert item.evidence == [".bun/install/cache/02b5f9d5deabbc9a.npm"] && item.contents_checked && item.strays.is_empty()
+        assert say("clean --verbose", "n\n")?.1.contains("  400 days ago  get it back: bun fills it again\n")
+        assert say("clean", "y\n")? == (0, "46 bytes can be cleaned\n\n  42 bytes  package caches\n   4 bytes  old project packages\n\nmove to the trash? [y/N] \n46 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
+        assert !std.sys.Fs.exists(BUN)? && std.sys.Fs.read_text("/Users/me/.bun/bin/bun")? == "program"
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$BUN/react@19.0.0@@@1/index.js")?
+    }
+}
+
+test "anything in bun's cache that bun didn't name keeps it where it is" {
+    let cases: Vec<(str, str)> = [
+        ("photos", "wedding.jpg"), ("", "notes.txt"), ("", ".env"), ("", "react@19.0.0@@@2"), ("@types", "todo.txt"), ("@types/mine", "x@@@1"),
+        ("react@19.0.0", "a"), ("react@19.0.0@@@", "a"), ("react@19.0.0@@@x", "a"), ("react@19.0.0@@@1_patch_hash=", "a"), ("react@19.0.0@@@1_patch_hash=mine", "a"),
+        ("react@19.0.0@@@1-copy", "a"), ("@@@1", "a"), ("02b5f9d5deabbc9a.git", "HEAD"), ("1111111111111111.npm", "a"), ("@G@98e8ff1", "a"),
+    ]
+    for (folder, name) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_bun_cache("/Users/me")?
+            let path = if folder == "" { name } else { "$folder/$name" }
+            std.sys.Fs.make_dir_all("$BUN/$folder")?
+            std.sys.write_text("$BUN/$path", "x")?
+            let item = scanned()?.items[0].clone()
+            assert item.left_alone == .Some("1 thing inside may be yours") && item.strays[0].path == ".bun/install/cache/$path" && item.strays[0].reason == "not named by bun"
+            let _ = say("clean", "y\n")?
+            assert std.sys.Fs.exists("$BUN/$path")? && !std.sys.Fs.exists(APP)?
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_bun_cache("/Users/me")?
+        std.sys.Env.Test.set("HOME", "/Users/me")
+        std.sys.Fs.make_dir_all("$BUN/react")?
+        std.sys.Fs.symlink("/Users/me/photos", "$BUN/react/photos")?
+        std.sys.Fs.symlink("/Users/me/photos", "$BUN/shortcut@1@@@1")?
+        assert scanned()?.items[0].strays.len() == 2
     }
 }
 
