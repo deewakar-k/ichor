@@ -98,12 +98,12 @@ test "with nothing to clean there is no list, and it says so" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         provide { PretendTrash } {
-            assert say("clean", "")? == (0, "left alone: 4 bytes in 2 items\nsee why: ichor scan --verbose\n\nnothing to clean in the folders checked - <0.1s\n")
+            assert say("clean", "")? == (0, "left alone: 4 bytes in 2 items\nsee why: ichor scan --verbose\n\nnothing eligible - <0.1s\n")
         }
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
             let (status, out) = say("clean", "")?
-            assert status == 3 && out.contains("\nnothing to clean in what could be read - <0.1s\n") && out.contains("\n  ~/code/locked: permission denied\n")
+            assert status == 3 && out.contains("\nnothing eligible in what could be read - <0.1s\n") && out.contains("\n  ~/code/locked: permission denied\n")
         } }
     }
 }
@@ -117,5 +117,15 @@ test "clean refuses without a person, and says when it can't find the home folde
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Stdio.Capture.set_tty(false)
         assert say("clean", "y\n")? == (1, "clean needs a person at a terminal. to only look, use: ichor scan\n")
+    }
+}
+
+test "scan and clean always agree on what is eligible" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_mixed_home()?
+        let scanned = say("scan", "")?.1
+        assert scanned.ends_with("\nleft alone: 19 bytes in 2 items\n\n4 bytes eligible - 2 items - <0.1s\n\nrun ichor clean to continue.\n")
+        assert say("clean", "n\n")?.1.contains("\n4 bytes eligible - 2 items - <0.1s\n")
+        assert !say("scan /Users/me/code", "")?.1.contains("run ichor clean")
     }
 }

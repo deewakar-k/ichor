@@ -30,8 +30,10 @@ test "npm's cache is listed beside project storage, and nothing else in its fold
 
 searched: ~/code
 elsewhere: ichor scan <folder>
+left alone: 16 bytes in 3 items
+see why: ichor scan --verbose
 
-16 bytes found - 3 items - <0.1s
+nothing eligible - <0.1s
 
 """)
         assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago  only shown for now\n")
@@ -104,12 +106,12 @@ test "a cache that can't be read makes the scan partial" {
         std.sys.Fs.make_dir_all("$CACHE/content-v2/locked")?
         provide { LockedCache } { provide { PretendTrash } {
             let (status, out) = say("scan", "")?
-            assert status == 3 && out.contains("  12 bytes  package caches        npm, left alone  incomplete\n") && out.contains("at least 16 bytes found")
+            assert status == 3 && out.contains("  12 bytes  package caches        npm, left alone  incomplete\n") && out.contains("\nleft alone: 16 bytes in 3 items\n") && out.contains("\nnothing eligible in what could be read - ")
             assert out.contains("\n  ~/.npm/_cacache/content-v2/locked: permission denied\n")
         } }
         provide { NoCache } { provide { PretendTrash } {
             let (status, out) = say("scan", "")?
-            assert status == 3 && out.contains("at least 4 bytes found") && out.contains("\n  ~/.npm/_cacache: permission denied\n")
+            assert status == 3 && out.contains("\nnothing eligible in what could be read - ") && out.contains("\n  ~/.npm/_cacache: permission denied\n")
         } }
     }
 }

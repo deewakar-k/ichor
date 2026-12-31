@@ -52,7 +52,7 @@ test "looking: a scan, for people and for programs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         let (listed, list) = say("scan /Users/me/code", "")?
-        assert listed == 0 && list == "  4 bytes  project dependencies  2 projects, all left alone\n\nsearched: /Users/me/code\n\n4 bytes found - 2 items - <0.1s\n"
+        assert listed == 0 && list == "  4 bytes  project dependencies  2 projects, all left alone\n\nsearched: /Users/me/code\nleft alone: 4 bytes in 2 items\nsee why: ichor scan --verbose\n\nnothing eligible - <0.1s\n"
         let (_, list_json) = say("scan /Users/me/code --json", "")?
         assert std.json.decode<ichor.Report>(list_json)?.items.len() == 2
         assert std.sys.Fs.exists(APP)? && !std.sys.Fs.exists("/Users/me/Library")?
@@ -259,6 +259,7 @@ test "a project that couldn't be read in full can't be cleaned" {
         std.sys.Fs.make_dir_all("$APP/react/locked")?
         provide { Locked } { provide { PretendTrash } {
             let (_, out) = say("clean", "y\n")?
+            assert out.contains("\n2 bytes eligible - 1 item - ") && !out.contains("at least")
             assert out.contains("move 1 item to the trash?") && out.contains("\n  ~/code/app/node_modules/react/locked: permission denied\n")
             assert std.sys.Fs.exists(APP)?
         } }

@@ -40,7 +40,7 @@ not counted:
 
 searched: /code
 
-9.1 MB found · 4 items · 1.8s
+9.1 MB eligible · 4 items · 1.8s
 
 """
     let total: u64 = 0
@@ -66,7 +66,9 @@ not counted:
 searched: ~/code, ~/work
 elsewhere: ichor scan <folder>
 
-6.2 MB found · 2 items · 1.8s
+6.2 MB eligible · 2 items · 1.8s
+
+run ichor clean to continue.
 
 """
 }
@@ -85,7 +87,7 @@ test "an incomplete scan says so on the kind it touches and on the total" {
 
 searched: /code
 
-at least 6.2 MB found · 3 items · 1.8s
+at least 6.2 MB eligible · 3 items · 1.8s
 
 """
 }
@@ -123,7 +125,7 @@ test "only the total is crimson" {
 }
 
 test "a terminal limited to keyboard characters gets only those" {
-    assert sample().summary(Style { color: false, unicode: false }, 1_849).ends_with("\n6.2 MB found - 2 items - 1.8s\n")
+    assert sample().summary(Style { color: false, unicode: false }, 1_849).ends_with("\n6.2 MB eligible - 2 items - 1.8s\n")
 }
 
 test "an incomplete scan that found nothing doesn't claim there is nothing" {
@@ -143,7 +145,7 @@ test "the full list names every item once, and marks recent and unread ones" {
     r.protected = []
     let text = r.details(plain(), today(), 0)
     assert text.starts_with("project dependencies: 6.2 MB\n  5.2 MB  old-storefront/folder  1 day ago\n  1.0 MB  clients/chat/folder    unknown  incomplete\n\nnext.js output: 50 bytes\n")
-    assert text.contains("  x\\x1b[2Jy/folder  147 days ago\n") && text.ends_with("\nat least 6.2 MB found · 3 items · <0.1s\n")
+    assert text.contains("  x\\x1b[2Jy/folder  147 days ago\n") && text.ends_with("\nat least 6.2 MB eligible · 3 items · <0.1s\n")
     let colored = r.details(Style { color: true, unicode: true }, today(), 0)
     assert uncolored(colored) == text && colored.contains("\u{1b}[38;2;209;188;140m1 day ago") && !colored.contains("\u{1b}[2J")
 }
@@ -152,4 +154,23 @@ test "a full list of nothing looks like the short one" {
     let r = sample()
     r.items = []
     assert r.details(plain(), today(), 0) == r.summary(plain(), 0)
+}
+
+test "the totals split what clean would take from what it leaves alone" {
+    let r = sample()
+    r.root = "/Users/me"
+    r.searched = ["code"]
+    r.protected = []
+    r.items[1].left_alone = .Some("in use")
+    let some = "searched: ~/code\nelsewhere: ichor scan <folder>\nleft alone: 1.0 MB in 1 item\n\n5.2 MB eligible · 1 item · 1.8s\n\nrun ichor clean to continue.\n"
+    assert r.summary(plain(), 1_849).ends_with("\n\n$some") && r.details(plain(), today(), 1_849).ends_with("\n\n$some")
+    // Cleaning always covers the whole home folder, so a scan of one folder must not lead there.
+    r.searched = ["."]
+    assert r.summary(plain(), 1_849).ends_with("\nleft alone: 1.0 MB in 1 item\n\n5.2 MB eligible · 1 item · 1.8s\n")
+    r.searched = ["code"]
+    r.items[0].left_alone = .Some("in use")
+    assert r.summary(plain(), 1_849).ends_with("\nleft alone: 6.2 MB in 2 items\nsee why: ichor scan --verbose\n\nnothing eligible · 1.8s\n")
+    assert r.details(plain(), today(), 1_849).ends_with("\nleft alone: 6.2 MB in 2 items\n\nnothing eligible · 1.8s\n")
+    r.complete = false
+    assert r.summary(plain(), 1_849).ends_with("\n\nnothing eligible in what could be read · 1.8s\n")
 }

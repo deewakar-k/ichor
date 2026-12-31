@@ -27,7 +27,7 @@ test "scan without a folder looks in the usual code folders, and plain ichor is 
         assert found_by("scan")? == "/Users/me: Projects/blog, code/app, code/clients/chat"
         assert found_by("")? == found_by("scan")?
         let (status, text) = say("scan", "")?
-        assert status == 0 && text.starts_with("  6 bytes  project dependencies  3 projects, all left alone\n") && text.contains(" found - 3 items - <0.1s\n")
+        assert status == 0 && text.starts_with("  6 bytes  project dependencies  3 projects, all left alone\n") && text.contains("\nleft alone: 6 bytes in 3 items\n")
         assert text.contains("\nsearched: ~/Projects, ~/code\nelsewhere: ichor scan <folder>\n")
         assert say("", "")?.1 == text
         // Largest first across folders, not folder by folder.
@@ -69,7 +69,7 @@ test "a code folder that can't be read makes the scan partial, and the rest stil
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { LockedWork } { provide { PretendTrash } {
             let (status, out) = say("scan", "")?
-            assert status == 3 && out.contains(" found - 2 items - <0.1s\n") && out.contains("\n  ~/code/locked: permission denied\n  ~/work: permission denied\n")
+            assert status == 3 && out.contains("\nleft alone: 4 bytes in 2 items\n") && out.contains("\n  ~/code/locked: permission denied\n  ~/work: permission denied\n")
         } }
     }
 }
@@ -138,8 +138,10 @@ test "scan lists kinds of storage, and its JSON lists every item" {
 
 searched: ~/code
 elsewhere: ichor scan <folder>
+left alone: 14 bytes in 3 items
+see why: ichor scan --verbose
 
-14 bytes found - 3 items - <0.1s
+nothing eligible - <0.1s
 
 """)
         let _ = say("scan --json", "")?
@@ -167,8 +169,11 @@ project dependencies: 5 bytes
 
 searched: ~/code
 elsewhere: ichor scan <folder>
+left alone: 10 bytes in 1 item
 
-15 bytes found - 3 items - <0.1s
+5 bytes eligible - 2 items - <0.1s
+
+run ichor clean to continue.
 
 """
         for command in ["scan --verbose", "--verbose", "--verbose scan"] { assert say(command, "")? == (0, want.clone()) }

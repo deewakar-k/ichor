@@ -3,22 +3,18 @@
 namespace ichor
 
 /// The items of a judged report that nothing speaks against, or with `left` the ones left alone.
-priv fn Report.only(report: Report, left: bool) -> Report {
+priv fn only(report: Report, left: bool) -> Report {
     let part = report.clone()
     part.items = [i.clone() for i in report.items if (i.left_alone is .Some(_)) == left]
     settle_report(mut part)
     part
 }
 
-/// Whether clean has anything to take.
-pub fn Report.can_clean(report: Report) -> bool { !report.only(false).items.is_empty() }
-
 /// What clean would take from `report`, after a scan that took `took_ms`. With `every_path`, each
 /// folder is named, with the way to get it back.
 pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64, every_path: bool) -> str {
-    let batch = report.only(false)
-    let left = report.only(true)
-    let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
+    let batch = only(report, false)
+    let left = only(report, true)
     let out = ""
     if !batch.items.is_empty() {
         out.push("${label("would go to the trash", s)}\n")
@@ -26,19 +22,17 @@ pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took
         out.push("\n")
     }
     if !left.items.is_empty() {
-        out.push("${label("left alone", s)} ${human_size(left.measured_bytes)} in ${counted(left.items.len(), "item")}\n")
-        out.push("${label("see why", s)} ichor scan --verbose\n\n")
+        push_left_alone(mut out, left, s)
+        push_see_why(mut out, s)
+        out.push("\n")
     }
-    if batch.items.is_empty() {
-        out.push("nothing to clean in ${if report.complete { "the folders checked" } else { "what could be read" }}$dot${paint(s, .Dim, seconds(took_ms))}\n")
-        return out
-    }
-    out.push("${paint(s, .Key, human_size(batch.measured_bytes))} eligible$dot${counted(batch.items.len(), "item")}$dot${paint(s, .Dim, seconds(took_ms))}\n")
+    // A list to say yes to is exact, even when part of the disk couldn't be read.
+    out.push("${totals(report, s, took_ms, !report.complete && batch.items.is_empty())}\n")
     out
 }
 
 /// The one question before anything moves.
-pub fn Report.question(report: Report) -> str { "move ${counted(report.only(false).items.len(), "item")} to the trash? [y/N] " }
+pub fn Report.question(report: Report) -> str { "move ${counted(only(report, false).items.len(), "item")} to the trash? [y/N] " }
 
 /// What cleaning this kind of storage costs.
 priv fn consequence(kind: str) -> str { if kind == DEPENDENCIES { "reinstall before next use" } else { "" } }

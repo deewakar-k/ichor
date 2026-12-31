@@ -11,7 +11,7 @@ pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
         push_groups(mut out, report, s, false)
         out.push("\n")
     }
-    push_ending(mut out, report, s, took_ms)
+    push_ending(mut out, report, s, took_ms, true)
     out
 }
 
@@ -23,12 +23,13 @@ pub fn Report.details(report: Report, s: Style, now: std.time.Timestamp, took_ms
         push_items(mut out, report, [i.clone() for i in report.items if i.kind == g.kind], s, now, false)
         out.push("\n")
     }
-    push_ending(mut out, report, s, took_ms)
+    push_ending(mut out, report, s, took_ms, false)
     out
 }
 
-/// What was left out, where ichor looked, and the totals.
-priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
+/// What was left out, where ichor looked, and the totals. `reasons_hidden` when the page above didn't
+/// already say why things are left alone.
+priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64, reasons_hidden: bool) {
     if !report.protected.is_empty() {
         out.push("${label("not counted", s)}\n")
         let column = name_column([report.shown(f.path) for f in report.protected])
@@ -39,16 +40,35 @@ priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
     let places = if everything { std.text.escape_term_hazards(report.root) } else { std.text.join([report.shown(name) for name in report.searched], ", ") }
     out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
     if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
-    out.push("\n${report.totals(s, took_ms)}\n")
+    let left = only(report, true)
+    let nothing = only(report, false).items.is_empty()
+    if !left.items.is_empty() {
+        push_left_alone(mut out, left, s)
+        if nothing && reasons_hidden { push_see_why(mut out, s) }
+    }
+    out.push("\n${totals(report, s, took_ms, !report.complete)}\n")
+    // Cleaning always covers the whole home folder, so a scan of one named folder doesn't lead there.
+    if !everything && !nothing { out.push("\nrun ichor clean to continue.\n") }
 }
 
-/// The closing line: how much was found, in how many items, and how long looking took.
-priv fn Report.totals(report: Report, s: Style, took_ms: u64) -> str {
+priv fn push_left_alone(mut out: str, left: Report, s: Style) {
+    out.push("${label("left alone", s)} ${human_size(left.measured_bytes)} in ${counted(left.items.len(), "item")}\n")
+}
+
+priv fn push_see_why(mut out: str, s: Style) { out.push("${label("see why", s)} ichor scan --verbose\n") }
+
+/// The closing line: how much clean would take, in how many items, and how long looking took. With
+/// `missed`, there may be more than was seen.
+priv fn totals(report: Report, s: Style, took_ms: u64, missed: bool) -> str {
     let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
     let took = paint(s, .Dim, seconds(took_ms))
-    if report.items.is_empty() { return "${if report.complete { "nothing found" } else { "nothing found in what could be read" }}$dot$took" }
-    let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
-    "$least${paint(s, .Key, human_size(report.measured_bytes))} found$dot${counted(report.items.len(), "item")}$dot$took"
+    let batch = only(report, false)
+    if batch.items.is_empty() {
+        let what = if report.items.is_empty() { "nothing found" } else { "nothing eligible" }
+        return "$what${if missed { " in what could be read" } else { "" }}$dot$took"
+    }
+    let least = if missed { paint(s, .Warn, "at least ") } else { "" }
+    "$least${paint(s, .Key, human_size(batch.measured_bytes))} eligible$dot${counted(batch.items.len(), "item")}$dot$took"
 }
 
 priv fn seconds(took_ms: u64) -> str {
