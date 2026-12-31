@@ -1,0 +1,149 @@
+/// How Yarn, pnpm, uv, pip, Cargo and Go name things in their caches: enough to recognize each cache,
+/// and to notice anything in it that the tool didn't put there. Read-only.
+namespace ichor
+
+const YARN_CACHE: str = "Library/Caches/Yarn"
+const YARN_BERRY_CACHE: str = ".yarn/berry/cache"
+const PNPM_STORE: str = "Library/pnpm/store"
+const UV_CACHE: str = ".cache/uv"
+const PIP_CACHE: str = "Library/Caches/pip"
+const CARGO_REGISTRY: str = ".cargo/registry"
+const GO_BUILD_CACHE: str = "Library/Caches/go-build"
+const GO_MODULES: str = "go/pkg/mod"
+
+/// The start of the file that marks a folder as a cache. uv and Cargo write it. See bford.info/cachedir.
+const CACHE_TAG: str = "Signature: 8a477f597d28d172789f06886806bc55"
+
+/// What proves the folder at `place` is the cache that belongs at `path`, by names inside it. Empty when
+/// nothing does.
+priv fn tool_evidence(path: str, place: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let inside = real_folder(place)?.entries
+    if path == UV_CACHE || path == CARGO_REGISTRY { return if is_tagged(place) { ["CACHEDIR.TAG"] } else { [] } }
+    if path == GO_BUILD_CACHE { return if holds(inside, "README", .File) && holds(inside, "00", .Dir) && holds(inside, "ff", .Dir) { ["README"] } else { [] } }
+    if path == GO_MODULES { return if holds(inside, "cache", .Dir) && holds(entries_in(std.path.join(place, "cache")), "download", .Dir) { ["cache/download"] } else { [] } }
+    for entry in inside {
+        let within = if entry.kind == .Dir { entries_in(std.path.join(place, entry.name)) } else { [] }
+        if path == YARN_CACHE && is_versioned(entry.name, "v") {
+            for e in within { if is_yarn_package(e) { return ["${entry.name}/${e.name}"] } }
+        }
+        if path == YARN_BERRY_CACHE && is_yarn_zip(entry) { return [entry.name.clone()] }
+        if path == PNPM_STORE && is_versioned(entry.name, "v") && holds(within, "files", .Dir) && holds(within, "index", .Dir) { return ["${entry.name}/files", "${entry.name}/index"] }
+        if path == PIP_CACHE && entry.name.starts_with("http") && is_pip_shelf(entry) {
+            for e in within { if e.kind == .Dir && is_number(e.name, true) { return [entry.name.clone()] } }
+        }
+    }
+    []
+}
+
+/// Everything in the cache at `place` that the tool didn't name, for the caches clean may move. What is
+/// inside a package isn't judged, because packages bring files of every kind.
+priv fn tool_strays(path: str, place: str, tool: str) -> Vec<Stray> needs { std.sys.Fs } {
+    let strays: Vec<Stray> = []
+    if path == YARN_CACHE {
+        for shelf in sorted_out(place, tool, { e => e.kind == .Dir && is_versioned(e.name, "v") }, mut strays) {
+            let _ = sorted_out(shelf, tool, { e => is_yarn_package(e) || (e.kind == .Dir && e.name == ".tmp") }, mut strays)
+        }
+    }
+    if path == YARN_BERRY_CACHE { let _ = sorted_out(place, tool, { e => is_yarn_zip(e) }, mut strays) }
+    if path == UV_CACHE { let _ = sorted_out(place, tool, { e => is_uv_shelf(e) || (e.kind == .File && (e.name == "CACHEDIR.TAG" || e.name == ".gitignore" || e.name == ".lock")) }, mut strays) }
+    if path == PIP_CACHE { for shelf in sorted_out(place, tool, { e => is_pip_shelf(e) }, mut strays) { add_pip_strays(shelf, tool, mut strays) } }
+    if path == CARGO_REGISTRY {
+        for shelf in sorted_out(place, tool, { e => (e.kind == .Dir && (e.name == "cache" || e.name == "index" || e.name == "src")) || (e.kind == .File && e.name == "CACHEDIR.TAG") }, mut strays) {
+            for registry in sorted_out(shelf, tool, { e => e.kind == .Dir && ends_in_checksum(e.name, 16) }, mut strays) {
+                if shelf.ends_with("/cache") { let _ = sorted_out(registry, tool, { e => e.kind == .File && e.name.ends_with(".crate") }, mut strays) }
+                if shelf.ends_with("/src") { let _ = sorted_out(registry, tool, { e => e.kind == .Dir && has_version(e.name) }, mut strays) }
+            }
+        }
+    }
+    if path == GO_BUILD_CACHE {
+        // `fuzz`, where Go keeps what a person found by fuzzing, is left out on purpose.
+        for shelf in sorted_out(place, tool, { e => (e.kind == .Dir && e.name.len() == 2 && is_number(e.name, true)) || (e.kind == .File && (e.name == "README" || e.name == "trim.txt" || e.name == "testexpire.txt")) }, mut strays) {
+            let _ = sorted_out(shelf, tool, { e => is_go_result(e) }, mut strays)
+        }
+    }
+    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
+    strays
+}
+
+/// Adds every entry of `folder` that doesn't fit to `strays`, and answers with the folders that do.
+/// A folder that can't be read was already recorded while measuring, which stops the clean.
+priv fn sorted_out(folder: str, tool: str, fits: fn(std.sys.DirEntry) -> bool, mut strays: Vec<Stray>) -> Vec<str> needs { std.sys.Fs } {
+    let shelves: Vec<str> = []
+    for entry in entries_in(folder) {
+        let path = std.path.join(folder, entry.name)
+        if entry.name == ".DS_Store" { continue }
+        if !fits(entry) { strays.push(Stray { path, reason: "not named by $tool" }) } else if entry.kind == .Dir { shelves.push(path) }
+    }
+    shelves
+}
+
+/// pip sorts everything into folders named after a checksum. Only the names of the files differ.
+priv fn add_pip_strays(shelf: str, tool: str, mut strays: Vec<Stray>) needs { std.sys.Fs } {
+    let wheels = shelf.ends_with("/wheels")
+    let pending: Vec<str> = [shelf.clone()]
+    loop {
+        let folder = pending.pop() ?? break
+        let deeper = if wheels {
+            sorted_out(folder, tool, { e => (e.kind == .Dir && is_number(e.name, true)) || (e.kind == .File && (e.name.ends_with(".whl") || e.name == "origin.json")) }, mut strays)
+        } else {
+            sorted_out(folder, tool, { e => (e.kind == .Dir || e.kind == .File) && e.name != ".body" && is_number(e.name.replace(".body", ""), true) }, mut strays)
+        }
+        for path in deeper { pending.push(path.clone()) }
+    }
+}
+
+priv fn holds(entries: Vec<std.sys.DirEntry>, name: str, kind: std.sys.FileKind) -> bool {
+    for e in entries { if e.name == name && e.kind == kind { return true } }
+    false
+}
+
+priv fn is_tagged(place: str) -> bool needs { std.sys.Fs } {
+    let bytes = (try std.sys.Fs.read_regular_bounded_nofollow(std.path.join(place, "CACHEDIR.TAG"), 4096)).ok() ?? return false
+    (bytes.to_str() ?? "").starts_with(CACHE_TAG)
+}
+
+/// Like `npm-is-odd-3.0.1-65101baf…-integrity`.
+priv fn is_yarn_package(e: std.sys.DirEntry) -> bool {
+    let name = if e.name.ends_with("-integrity") { e.name[0..e.name.len() - 10].clone() } else { e.name.clone() }
+    e.kind == .Dir && name.starts_with("npm-") && ends_in_checksum(name, 40)
+}
+
+/// Like `is-odd-npm-3.0.1-93c3c3f41b-10c0.zip`.
+priv fn is_yarn_zip(e: std.sys.DirEntry) -> bool {
+    if e.kind != .File || !e.name.ends_with(".zip") { return false }
+    let name = e.name[0..e.name.len() - 4].clone()
+    let parts = name.split("-")
+    parts.len() > 2 && parts[parts.len() - 2].len() == 10 && is_number(parts[parts.len() - 2], true) && parts[parts.len() - 1] != "" && is_number(parts[parts.len() - 1], true)
+}
+
+/// Like `archive-v0`.
+priv fn is_uv_shelf(e: std.sys.DirEntry) -> bool {
+    let parts = e.name.split("-v")
+    if e.kind != .Dir || parts.len() != 2 || parts[0] == "" || parts[1] == "" || !is_number(parts[1], false) { return false }
+    for i in 0..parts[0].len() { if parts[0].byte(i) < 'a' || parts[0].byte(i) > 'z' { return false } }
+    true
+}
+
+priv fn is_pip_shelf(e: std.sys.DirEntry) -> bool {
+    e.kind == .Dir && (e.name == "http" || e.name == "http-v2" || e.name == "wheels" || e.name == "selfcheck")
+}
+
+/// Like `ef6098e4…-a`. Programs are kept as folders.
+priv fn is_go_result(e: std.sys.DirEntry) -> bool {
+    let fits = e.name.len() == 66 && is_number(e.name[0..64], true) && (e.name.ends_with("-a") || e.name.ends_with("-d"))
+    fits && (e.kind == .File || e.kind == .Dir)
+}
+
+/// Whether `name` is something, a dash, and a checksum of `length` characters.
+priv fn ends_in_checksum(name: str, length: u64) -> bool {
+    if name.len() < length + 2 { return false }
+    let start = name.len() - length
+    name.byte(start - 1) == '-' && is_number(name[start..name.len()], true)
+}
+
+/// Whether `name` has a dash with a digit after it, like `itoa-1.0.19`.
+priv fn has_version(name: str) -> bool {
+    let parts = name.split("-")
+    for i in 1..parts.len() { if parts[i] != "" && is_number(parts[i][0..1], false) { return true } }
+    false
+}

@@ -4,6 +4,8 @@ namespace ichor.cli
 priv layer PretendTrash: ichor.Trash needs { std.sys.Fs } {
     fn put(path: str) -> str fails { ichor.TrashRefused } {
         let landed = "/Users/me/.Trash/${std.path.file_name(std.path.parent(path) ?? "") ?? ""}"
+        // Two folders with the same name both fit in the trash, as on a Mac.
+        while std.sys.Fs.exists(landed) ?? false { landed.push(" 2") }
         try {
             std.sys.Fs.make_dir_all("/Users/me/.Trash")?
             std.sys.Fs.rename(path, landed)?

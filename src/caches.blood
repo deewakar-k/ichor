@@ -4,12 +4,26 @@ namespace ichor
 
 /// Where each tool keeps its cache, unless its settings say otherwise. Logins, settings and the tools
 /// themselves can sit right beside these, so only these exact folders are ever looked at or moved.
-const CACHES: [(str, str); 2] = [("npm", ".npm/_cacache"), ("bun", ".bun/install/cache")]
+const CACHES: [(str, str); 10] = [
+    ("npm", NPM_CACHE), ("bun", BUN_CACHE), ("yarn", YARN_CACHE), ("yarn", YARN_BERRY_CACHE), ("uv", UV_CACHE),
+    ("pip", PIP_CACHE), ("cargo", CARGO_REGISTRY), ("go", GO_BUILD_CACHE), ("pnpm", PNPM_STORE), ("go", GO_MODULES),
+]
+const NPM_CACHE: str = ".npm/_cacache"
+const BUN_CACHE: str = ".bun/install/cache"
 
-/// Whether `target` is the one folder where `tool` keeps its cache in `home`.
+/// Whether clean may move the cache at `path`. pnpm can link projects straight into its store, and Go
+/// makes its modules read-only, so emptying the trash could fail.
+priv fn is_movable(path: str) -> bool { path != PNPM_STORE && path != GO_MODULES }
+
+/// Whether `target` is a folder where `tool` keeps a cache in `home`.
 priv fn is_cache_place(target: str, tool: str, home: str) -> bool {
     if home == "/" || !home.starts_with("/") { return false }
     for (name, path) in CACHES { if name == tool && target == "$home/$path" { return true } }
+    false
+}
+
+priv fn is_known_tool(tool: str) -> bool {
+    for (name, _) in CACHES { if name == tool { return true } }
     false
 }
 
@@ -30,12 +44,14 @@ priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.s
 priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs } {
     let place = std.path.join(home, path)
     try {
+        // Nothing there is the usual case, and nothing to talk about.
+        let _ = std.sys.Fs.stat(place)?
         // The Mac's disk ignores capitals, so a difference in those isn't a link.
         if std.text.ascii_lower_str(std.sys.Fs.resolve(place)?) != std.text.ascii_lower_str(place) {
             report.protected.push(Finding { path: path.clone(), reason: FOLLOWS_NO_LINK })
             return
         }
-        let evidence = if tool == "npm" { npm_evidence(place)? } else { bun_evidence(place)? }
+        let evidence = if path == NPM_CACHE { npm_evidence(place)? } else if path == BUN_CACHE { bun_evidence(place)? } else { tool_evidence(path, place)? }
         if evidence.is_empty() {
             report.protected.push(Finding { path: path.clone(), reason: "it doesn't look like $tool's cache" })
             return
@@ -43,7 +59,7 @@ priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { s
         let size = tree_size(place)?
         for u in size.unmeasured { report.issues.push(Finding { path: std.path.relative(home, u.path), reason: u.reason.clone() }) }
         let complete = size.unmeasured.is_empty()
-        let strays = if tool == "npm" { npm_strays(place, size.marked)? } else { bun_strays(place)? }
+        let strays = if path == NPM_CACHE { npm_strays(place, size.marked)? } else if path == BUN_CACHE { bun_strays(place)? } else { tool_strays(path, place, tool) }
         report.items.push(ReportItem {
             kind: PACKAGE_CACHE,
             path: path.clone(),
@@ -58,7 +74,7 @@ priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { s
             restore_folder: "",
             strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
             // Names count as checked only where everything could be read.
-            contents_checked: complete,
+            contents_checked: complete && is_movable(path),
         })
     } catch {
         std.sys.IoError { kind, .. } => {

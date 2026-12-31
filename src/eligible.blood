@@ -28,7 +28,7 @@ priv fn reason_to_leave_alone(item: ReportItem, target: str, now: std.time.Times
         if now.ns - changed.ns < WORKING_MINUTES * 60 * 1_000_000_000 { return .Some("in use right now") }
     } else if in_use(item.last_changed, now) { return .Some("in use") }
     // Every kind starts out here. It leaves this rule once its own checks for a person's files exist.
-    let known = item.kind == DEPENDENCIES || (item.kind == PACKAGE_CACHE && (item.owner == "npm" || item.owner == "bun"))
+    let known = item.kind == DEPENDENCIES || (item.kind == PACKAGE_CACHE && is_movable(item.path) && is_known_tool(item.owner))
     if !known { return .Some("only shown for now") }
     if !item.contents_checked { return .Some("couldn't be checked for files of your own") }
     // The only hidden folders ichor may touch, by their exact places.

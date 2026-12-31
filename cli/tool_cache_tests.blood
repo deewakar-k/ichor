@@ -1,0 +1,169 @@
+/// The caches of Yarn, pnpm, uv, pip, Cargo and Go. The shapes were copied from what the real tools wrote
+/// into an empty home folder: yarn 1.22 and 4.9, pnpm 10.12, uv, pip 26, cargo 1.88 and go 1.25.
+namespace ichor.cli
+
+const TAG: str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag."
+const SHA: str = "65101baf3727d728b66fa62f50cda7f2d3989601"
+const SUM: str = "ef6098e41986aa470bb8dc1adc54a0ab494ef2ca79ab1396b4307e27a9db283f"
+
+/// Every file each tool's cache is made of here, all of them ten bytes except the tags.
+priv fn files_of(cache: str) -> Vec<str> {
+    match cache {
+        "Library/Caches/Yarn" => ["v6/npm-is-odd-3.0.1-$SHA-integrity/node_modules/is-odd/index.js", "v6/npm-left-7.0.0-$SHA/x", "v6/.tmp/half-done"],
+        ".yarn/berry/cache" => ["@types-node-npm-24.0.0-bece872c13-10c0.zip", "left-https-5f2a79c53e-10c0.zip", "old-npm-1.0.0-bece872c13-8.zip"],
+        "Library/pnpm/store" => ["v10/files/0a/$SUM", "v10/index/0a/$SUM-is-odd@3.0.1.json"],
+        ".cache/uv" => ["CACHEDIR.TAG", ".gitignore", ".lock", "archive-v0/iz3xjjdzr7za9nd7mft3dmob/six.py", "simple-v28/pypi/six.rkyv"],
+        "Library/Caches/pip" => ["http-v2/6/0/a/b/c/60abc0", "http-v2/6/0/a/b/c/60abc0.body", "selfcheck/5fafc775", "wheels/07/8b/c0/c04f/six-1.17.0-py2.py3-none-any.whl", "wheels/07/8b/c0/c04f/origin.json"],
+        ".cargo/registry" => ["CACHEDIR.TAG", "cache/index.crates.io-1949cf8c6b5b557f/itoa-1.0.19.crate", "index/index.crates.io-1949cf8c6b5b557f/config.json", "src/index.crates.io-1949cf8c6b5b557f/itoa-1.0.19/src/lib.rs"],
+        "Library/Caches/go-build" => ["README", "trim.txt", "testexpire.txt", "00/$SUM-a", "ef/$SUM-d", "ff/$SUM-d/x"],
+        _ => ["cache/download/rsc.io/quote/list", "cache/lock", "rsc.io/quote@v1.5.2/quote.go"],
+    }
+}
+
+const CLEANABLE: [(str, str); 6] = [
+    ("yarn", "Library/Caches/Yarn"), ("yarn", ".yarn/berry/cache"), ("uv", ".cache/uv"), ("pip", "Library/Caches/pip"),
+    ("cargo", ".cargo/registry"), ("go", "Library/Caches/go-build"),
+]
+const ONLY_SHOWN: [(str, str); 2] = [("pnpm", "Library/pnpm/store"), ("go", "go/pkg/mod")]
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+    std.sys.write_text(path, text)?
+}
+
+/// The cache at `cache`, in `home`, with a neighbor that is not the tool's to lose.
+priv fn add_tool_cache(home: str, cache: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in files_of(cache) { put("$home/$cache/$file", if file == "CACHEDIR.TAG" { TAG } else { "0123456789" })? }
+    put("$home/${std.path.parent(cache) ?? ""}/settings", "mine")?
+}
+
+/// The one cache in the scan, or `None` when it wasn't counted.
+priv fn only_cache() -> Option<ichor.ReportItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+    for i in scanned()?.items { if i.kind == "package_cache" { return .Some(i.clone()) } }
+    .None
+}
+
+test "every tool's cache is found, cleaned and put back, and what sits beside it stays" {
+    for (tool, cache) in CLEANABLE {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/Users/me", cache)?
+            std.sys.write_text("/Users/me/$cache/.DS_Store", "")?
+            let .Some(item) = only_cache()? else { assert false; return }
+            assert item.owner == tool && item.path == cache && item.strays.is_empty() && !item.evidence.is_empty()
+            assert item.left_alone is .None
+            let last = files_of(cache)[files_of(cache).len() - 1].clone()
+            assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists("/Users/me/$cache")?
+            assert std.sys.Fs.read_text("/Users/me/${std.path.parent(cache) ?? ""}/settings")? == "mine"
+            assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("/Users/me/$cache/$last")?
+        }
+    }
+}
+
+test "all of them together still ask one question" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        add_bun_cache("/Users/me")?
+        for (_, cache) in CLEANABLE { add_tool_cache("/Users/me", cache)? }
+        for (_, cache) in ONLY_SHOWN { add_tool_cache("/Users/me", cache)? }
+        let scan = scanned()?
+        assert [i.clone() for i in scan.items if i.kind == "package_cache"].len() == 10
+        let (status, out) = say("clean", "y\n")?
+        assert status == 0 && out.split("[y/N]").len() == 2 && out.split("package caches").len() == 2
+        for (_, cache) in CLEANABLE { assert !std.sys.Fs.exists("/Users/me/$cache")? }
+        for (_, cache) in ONLY_SHOWN { assert std.sys.Fs.exists("/Users/me/$cache")? }
+    }
+}
+
+test "pnpm's store and go's modules are shown and never moved" {
+    for (tool, cache) in ONLY_SHOWN {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/Users/me", cache)?
+            let .Some(item) = only_cache()? else { assert false; return }
+            assert item.owner == tool && item.path == cache && item.left_alone == .Some("only shown for now")
+            assert say("clean", "y\n")?.0 == 0 && std.sys.Fs.exists("/Users/me/$cache")?
+        }
+    }
+}
+
+test "anything a tool didn't name keeps its cache where it is" {
+    let cases: Vec<(str, str)> = [
+        ("Library/Caches/Yarn", "notes.txt"), ("Library/Caches/Yarn", "v6/photos/a.jpg"), ("Library/Caches/Yarn", "v6/npm-mine/x"), ("Library/Caches/Yarn", "v6/npm-is-odd-$SHA.txt"), ("Library/Caches/Yarn", "old/x"), ("Library/Caches/Yarn", "v6/mine-1-$SHA/x"),
+        (".yarn/berry/cache", "backup.zip"), (".yarn/berry/cache", "photos-1-2.zip"), (".yarn/berry/cache", "my-old-photos.zip"), (".yarn/berry/cache", "is-odd-npm-3.0.1-93c3c3f41b-10c0.txt"), (".yarn/berry/cache", "photos/a.jpg"), (".yarn/berry/cache", "a-bece872c13-10C0.zip"),
+        (".cache/uv", "notes.txt"), (".cache/uv", "photos/a.jpg"), (".cache/uv", "archive-v/x"), (".cache/uv", "My-v0/x"), (".cache/uv", "-v0/x"), (".cache/uv", "notes-vacation/x"),
+        ("Library/Caches/pip", "notes.txt"), ("Library/Caches/pip", "photos/a.jpg"), ("Library/Caches/pip", "http-v2/6/mine.txt"), ("Library/Caches/pip", "http-v2/6/0/60abc0.txt"), ("Library/Caches/pip", "selfcheck/notes"), ("Library/Caches/pip", "wheels/07/notes.txt"), ("Library/Caches/pip", "wheels/mine/six.whl"),
+        (".cargo/registry", "notes.txt"), (".cargo/registry", "mine/x"), (".cargo/registry", "src/mine/x"), (".cargo/registry", "src/mine01949cf8c6b5b557f/a-1/x"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/notes.txt"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/mycode/lib.rs"), (".cargo/registry", "cache/index.crates.io-1949cf8c6b5b557f/x.zip"), (".cargo/registry", "cache/index.crates.io-1949cf8c6b5b557/x.crate"),
+        // What a person found while fuzzing is theirs, and Go keeps it here.
+        ("Library/Caches/go-build", "fuzz/x/f/FuzzX/12ab"), ("Library/Caches/go-build", "notes.txt"), ("Library/Caches/go-build", "0/x"), ("Library/Caches/go-build", "000/$SUM-a"), ("Library/Caches/go-build", "00/zz${SUM[2..64]}-a"), ("Library/Caches/go-build", "00/notes"), ("Library/Caches/go-build", "00/$SUM-x"), ("Library/Caches/go-build", "00/$SHA-a"),
+    ]
+    for (cache, extra) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/Users/me", cache)?
+            put("/Users/me/$cache/$extra", "x")?
+            let .Some(item) = only_cache()? else { assert false; return }
+            assert item.left_alone == .Some("1 thing inside may be yours") && "$cache/$extra".starts_with(item.strays[0].path)
+            let _ = say("clean", "y\n")?
+            assert std.sys.Fs.exists("/Users/me/$cache/$extra")?
+        }
+    }
+}
+
+test "a link inside, even with a fitting name, keeps the cache where it is" {
+    let cases: Vec<(str, str)> = [
+        ("Library/Caches/Yarn", "v7"), ("Library/Caches/Yarn", "v6/npm-x-1.0.0-$SHA"), (".yarn/berry/cache", "x-npm-1.0.0-bece872c13-10c0.zip"), (".cache/uv", "wheels-v9"),
+        ("Library/Caches/pip", "http"), ("Library/Caches/pip", "http-v2/6/ab"), (".cargo/registry", "src/x-1949cf8c6b5b557f"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/x-1.0.0"), ("Library/Caches/go-build", "01"), ("Library/Caches/go-build", "00/$SUM-d"),
+    ]
+    for (cache, link) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/Users/me", cache)?
+            put("/Users/me/photos/a.jpg", "x")?
+            std.sys.Fs.symlink("/Users/me/photos", "/Users/me/$cache/$link")?
+            let .Some(item) = only_cache()? else { assert false; return }
+            assert item.strays.len() == 1 && item.strays[0].path == "$cache/$link"
+        }
+    }
+}
+
+test "the right place without the tool's own mark isn't counted" {
+    let cases: Vec<(str, str, str)> = [
+        ("Library/Caches/Yarn", "v6", "photos"), (".yarn/berry/cache", "", ""), ("Library/pnpm/store", "v10/index", "v10/pictures"), (".cache/uv", "CACHEDIR.TAG", "tag"),
+        ("Library/Caches/pip", "http-v2", "photos"), (".cargo/registry", "CACHEDIR.TAG", "tag"), ("Library/Caches/go-build", "README", "readme.txt"), ("Library/Caches/go-build", "00", "photos"), ("go/pkg/mod", "cache/download", "cache/photos"),
+    ]
+    for (cache, from, to) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/Users/me", cache)?
+            if from == "" {
+                std.sys.Fs.remove_tree("/Users/me/$cache")?
+                put("/Users/me/$cache/photos.zip", "x")?
+            } else { std.sys.Fs.rename("/Users/me/$cache/$from", "/Users/me/$cache/$to")? }
+            assert only_cache()? is .None && say("scan --verbose", "")?.1.contains("\n  ~/$cache  it doesn't look like ")
+        }
+    }
+    for cache in [".cache/uv", ".cargo/registry"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/Users/me", cache)?
+            std.sys.write_text("/Users/me/$cache/CACHEDIR.TAG", "a list of my tags")?
+            assert only_cache()? is .None
+        }
+    }
+}
+
+test "a cache reached through a link is named, never followed" {
+    for (_, cache) in CLEANABLE {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_tool_cache("/outside", cache)?
+            let top = cache.split("/")[0]
+            std.sys.Fs.symlink("/outside/$top", "/Users/me/$top")?
+            assert only_cache()? is .None
+            // Only the one that is there, not every place a cache could be.
+            assert say("scan --verbose", "")?.1.contains("\nnot counted:\n  ~/$cache  a link, so ichor didn't follow it\n\n")
+        }
+    }
+}
