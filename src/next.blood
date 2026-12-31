@@ -1,0 +1,26 @@
+/// Decides whether a `.next` folder really is what Next.js builds. Read-only.
+namespace ichor
+
+/// Every build, by `next build` or `next dev`, writes this file. Since version 16, dev keeps its
+/// own in a folder one level down.
+const NEXT_MARKERS: [str; 2] = ["build-manifest.json", "dev/build-manifest.json"]
+
+/// The file inside `.next` that proves `project` built it. Any doubt fails with the reason.
+priv fn next_proof(project: str) -> str needs { std.sys.Fs } fails { Doubt } {
+    if !uses_next(read_manifest(project)?) { fail Doubt { reason: "package.json doesn't list next" } }
+    for marker in NEXT_MARKERS {
+        if kind_beside(std.path.join(project, ".next"), marker)? == .Some(.File) { return ".next/$marker" }
+    }
+    fail Doubt { reason: "no next.js build inside" }
+}
+
+/// Whether `manifest` lists `next` itself among the packages the project uses.
+priv fn uses_next(manifest: std.bytes.Bytes) -> bool {
+    for list in ["dependencies", "devDependencies"] {
+        let found = try {
+            if std.json.Cursor.new(manifest).opt_field(list)? is .Some(names) { names.opt_field("next")? is .Some(_) } else { false }
+        } catch { std.json.Bad { .. } => false }
+        if found { return true }
+    }
+    false
+}

@@ -37,12 +37,14 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
     let project = detail.project
     let blockers: Vec<str> = []
     let cautions: Vec<str> = []
-    if project.items.is_empty() { blockers.push("there is nothing to move") }
+    // Build output is only shown so far, so it never becomes a move.
+    let items = [i.clone() for i in project.items if i.kind == DEPENDENCIES]
+    if items.is_empty() { blockers.push("there are no dependencies to move") }
     if !detail.complete { blockers.push("part of the project couldn't be read") }
     if project.recent(now) { cautions.push("the project changed ${project.age(now)}, so you may be using it") }
     let moves: Vec<PlannedMove> = []
     let yours: u64 = 0
-    for item in project.items {
+    for item in items {
         let target = std.path.normalize(std.path.join(detail.root, item.path))
         if risky_place(target, home) is .Some(reason) { blockers.push(reason) }
         if item.contents.others > 0 { blockers.push("it holds something that isn't a file, a folder or a link") }

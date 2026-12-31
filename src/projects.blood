@@ -1,21 +1,42 @@
-/// Finds projects below a folder and ranks them by the size of their dependency folder. Read-only.
+/// Finds projects below a folder and ranks them by what was generated in them. Read-only.
 namespace ichor
 
-/// A project whose dependency folder was recognized.
+/// A project with at least one recognized folder.
 pub struct Project {
     pub path: str,
-    pub dependencies: TreeSize,
-    /// The lockfiles that prove the dependency folder, and the folder they are in.
-    pub lockfiles: Vec<str>,
-    pub lockfile_folder: str,
+    pub dependencies: Option<Dependencies>,
+    pub build: Option<NextBuild>,
     /// The newest change anywhere in the project, or `None` when part of it could not be read.
     /// Contents of a protected `node_modules` are not looked at.
     pub changed: Option<std.time.Timestamp>,
-    /// What was found inside the dependency folder that may be the person's own.
+}
+
+/// A recognized `node_modules`.
+pub struct Dependencies {
+    pub size: TreeSize,
+    /// The lockfiles that prove the folder, and the folder they are in.
+    pub lockfiles: Vec<str>,
+    pub lockfile_folder: str,
+    /// What was found inside that may be the person's own.
     pub strays: Vec<Stray>,
 }
 
-/// A folder named `node_modules` that lacked evidence, so it was left out of every total.
+/// A recognized `.next`.
+pub struct NextBuild {
+    pub size: TreeSize,
+    /// The file that proves it, starting from the project.
+    pub marker: str,
+}
+
+/// Everything measured in `project`.
+priv fn generated_bytes(project: Project) -> u64 {
+    let total: u64 = 0
+    if project.dependencies is .Some(d) { total += d.size.bytes }
+    if project.build is .Some(b) { total += b.size.bytes }
+    total
+}
+
+/// A folder named `node_modules` or `.next` that lacked evidence, so it was left out of every total.
 pub struct ProtectedFolder {
     pub path: str,
     pub reason: str,
@@ -57,16 +78,18 @@ pub fn scan_projects(dir: str) -> ProjectScan needs { std.sys.Fs } fails { std.s
         }
     }
     for i in 0..scan.projects.len() { scan.projects[i].changed = newest_change(scan.projects[i].path, scan.changes) }
-    scan.projects.sort_by { a, b => b.dependencies.bytes.cmp(a.dependencies.bytes).then(a.path.cmp(b.path)) }
+    scan.projects.sort_by { a, b => generated_bytes(b).cmp(generated_bytes(a)).then(a.path.cmp(b.path)) }
     std.sort.sort_by_key(mut scan.protected) { f => f.path.clone() }
     std.sort.sort_by_key(mut scan.unsearched) { u => u.path.clone() }
     scan
 }
 
-/// Records `folder`'s `node_modules` and queues its other subfolders. Nothing searches inside a
-/// `node_modules`, so a package in there can never be listed as a project of its own.
+/// Records `folder`'s `node_modules` and `.next`, and queues its other subfolders. Nothing searches
+/// inside those two, so a package in there can never be listed as a project of its own.
 priv fn search_entries(root: str, folder: str, inside: Folder, mut scan: ProjectScan, mut pending: Vec<str>) needs { std.sys.Fs } {
     let newest: Option<std.time.Timestamp> = .Some(inside.changed)
+    let dependencies: Option<Dependencies> = .None
+    let build: Option<NextBuild> = .None
     for entry in inside.entries {
         let path = std.path.join(folder, entry.name)
         if entry.kind == .File {
@@ -74,25 +97,68 @@ priv fn search_entries(root: str, folder: str, inside: Folder, mut scan: Project
             newest = if newest is .Some(a) && seen is .Some(b) { .Some(later(a, b.modified)) } else { .None }
         }
         if entry.kind != .Dir { continue }
-        if entry.name == "node_modules" { record_dependencies(root, folder, path, mut scan) } else { pending.push(move path) }
+        match entry.name {
+            "node_modules" => dependencies = find_dependencies(root, path, mut scan),
+            ".next" => build = find_build(folder, path, mut scan),
+            _ => pending.push(move path),
+        }
+    }
+    if dependencies is .Some(_) || build is .Some(_) {
+        scan.projects.push(Project { path: folder.clone(), dependencies: move dependencies, build: move build, changed: .None })
     }
     scan.changes.push(Change { folder: folder.clone(), newest })
 }
 
-/// Files `modules` under the project it belongs to, or under `protected` when there is any doubt.
-priv fn record_dependencies(root: str, project: str, modules: str, mut scan: ProjectScan) needs { std.sys.Fs } {
+/// Measures `modules`, or files it under `protected` when there is any doubt.
+priv fn find_dependencies(root: str, modules: str, mut scan: ProjectScan) -> Option<Dependencies> needs { std.sys.Fs } {
     match check_dependency_folder(modules, root) {
-        .Protected { reason } => scan.protected.push(ProtectedFolder { path: modules.clone(), reason: reason.clone() }),
+        .Protected { reason } => {
+            scan.protected.push(ProtectedFolder { path: modules.clone(), reason: reason.clone() })
+            .None
+        },
         .Recognized { lockfiles, folder } => try {
-            let size = tree_size(modules)?
-            scan.changes.push(Change { folder: modules.clone(), newest: if size.unmeasured.is_empty() { .Some(size.changed) } else { .None } })
+            let size = scan.measure(modules)?
             let strays = find_strays(modules, size.marked, lockfiles, folder)?
-            scan.projects.push(Project { path: project.clone(), dependencies: size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), changed: .None, strays })
+            .Some(Dependencies { size, lockfiles: lockfiles.clone(), lockfile_folder: folder.clone(), strays })
         } catch {
-            std.sys.IoError { kind, .. } => scan.skip(modules, in_words(kind)),
-            NotDirectory { kind } => scan.skip(modules, "changed into a $kind during the scan"),
+            std.sys.IoError { kind, .. } => {
+                scan.skip(modules, in_words(kind))
+                .None
+            },
+            NotDirectory { kind } => {
+                scan.skip(modules, "changed into a $kind during the scan")
+                .None
+            },
         },
     }
+}
+
+/// Measures the `.next` at `folder`, or files it under `protected` when there is any doubt.
+priv fn find_build(project: str, folder: str, mut scan: ProjectScan) -> Option<NextBuild> needs { std.sys.Fs } {
+    try {
+        let marker = next_proof(project)?
+        .Some(NextBuild { size: scan.measure(folder)?, marker })
+    } catch {
+        Doubt { reason } => {
+            scan.protected.push(ProtectedFolder { path: folder.clone(), reason: reason.clone() })
+            .None
+        },
+        std.sys.IoError { kind, .. } => {
+            scan.skip(folder, in_words(kind))
+            .None
+        },
+        NotDirectory { kind } => {
+            scan.skip(folder, "changed into a $kind during the scan")
+            .None
+        },
+    }
+}
+
+/// The size of `folder`, whose newest change then counts for its project.
+priv fn ProjectScan.measure(mut scan: ProjectScan, folder: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let size = tree_size(folder)?
+    scan.changes.push(Change { folder: folder.clone(), newest: if size.unmeasured.is_empty() { .Some(size.changed) } else { .None } })
+    size
 }
 
 /// The newest of `changes` in `project` or below it. One unknown makes the answer unknown.

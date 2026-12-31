@@ -51,9 +51,15 @@ pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timesta
         let least = if item.complete { "" } else { paint(s, .Warn, "at least ") }
         out.push("\n  ${std.path.file_name(item.path) ?? item.path}   $least${paint(s, .Key, human_size(item.bytes))}\n")
         out.push("  ${full_path(detail.root, item.path)}\n\n")
-        push_fact(mut out, "last change", paint(s, if detail.project.recent(now) { .Warn } else { .Plain }, detail.project.age(now)), s)
+        if item.path == detail.project.items[0].path { push_fact(mut out, "last change", paint(s, if detail.project.recent(now) { .Warn } else { .Plain }, detail.project.age(now)), s) }
         for i in 0..item.evidence.len() {
             push_fact(mut out, if i == 0 { "proof" } else { "" }, std.text.escape_term_hazards(item.evidence[i]), s)
+        }
+        if item.kind == NEXT_OUTPUT {
+            push_fact(mut out, "get it back", "build or run the app again", s)
+            push_fact(mut out, "cost", "the next build takes longer", s)
+            out.push("\n  ${paint(s, .Dim, "ichor only shows build output for now. clean leaves it alone.")}\n")
+            continue
         }
         if item.restore_command == "" {
             push_fact(mut out, "get it back", paint(s, .Warn, "unclear: lockfiles from more than one tool"), s)

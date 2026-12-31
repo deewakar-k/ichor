@@ -13,7 +13,7 @@ priv fn report(dir: str) -> str needs { std.sys.Fs } {
     try {
         let scan = scan_projects(dir)?
         let lines: Vec<str> = []
-        for p in scan.projects { lines.push("${p.dependencies.bytes} ${p.path} without ${p.dependencies.unmeasured.len()}") }
+        for p in scan.projects { if p.dependencies is .Some(d) { lines.push("${d.size.bytes} ${p.path} without ${d.size.unmeasured.len()}") } }
         for f in scan.protected { lines.push("protected ${f.path}: ${f.reason}") }
         for u in scan.unsearched { lines.push("unsearched ${u.path}: ${u.reason}") }
         std.text.join(lines, "\n")

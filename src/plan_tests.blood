@@ -44,7 +44,7 @@ test "each doubt alone keeps a plan from being ready" {
     empty.project.items = []
     let cases: Vec<(ProjectDetail, str)> = [
         (move unchecked, UNCHECKED), (move unread, "part of the project couldn't be read"),
-        (move odd, "it holds something that isn't a file, a folder or a link"), (move empty, "there is nothing to move"),
+        (move odd, "it holds something that isn't a file, a folder or a link"), (move empty, "there are no dependencies to move"),
     ]
     for (detail, want) in cases {
         let p = plan_at_home(detail)

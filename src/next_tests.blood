@@ -1,0 +1,143 @@
+/// Next.js build output is shown beside the dependencies, once two things prove what it is.
+namespace ichor
+
+/// Makes `/code/$name` with `manifest`, and a build of `bytes` whose marker is at `marker`.
+priv fn make_build(name: str, manifest: str, marker: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let app = "/code/$name"
+    std.sys.Fs.make_dir_all("$app/.next/dev")?
+    std.sys.write_text("$app/package.json", manifest)?
+    if marker != "" { std.sys.write_text("$app/.next/$marker", "")? }
+    std.sys.Fs.write("$app/.next/page.js", Vec.filled(bytes, 120))?
+}
+
+const USES_NEXT: str = "{\"dependencies\":{\"next\":\"16.0.0\"}}"
+
+priv fn items_of(r: Report) -> str {
+    let all: Vec<str> = []
+    for p in r.projects { for i in p.items { all.push("${i.path} ${i.kind} ${i.bytes}") } }
+    std.text.join(all, ", ")
+}
+
+test "a project shows its dependencies and its build output, and ranks by both" {
+    provide { std.sys.MemFs } {
+        add_project("/code/big", 500)?
+        add_project("/code/shop", 300)?
+        make_build("shop", USES_NEXT, "build-manifest.json", 400)?
+        let r = report_on("/code")?
+        assert items_of(r) == "shop/node_modules dependencies 300, shop/.next next_output 400, big/node_modules dependencies 500"
+        assert r.measured_bytes == 1_200 && r.projects[0].bytes() == 700
+        let build = r.projects[0].items[1].clone()
+        assert std.text.join(build.evidence, " ") == "shop/package.json shop/.next/build-manifest.json"
+        // Nobody has looked for the person's own files in there yet.
+        assert !build.contents_checked && build.restore_command == ""
+        assert r.summary(plain(), today()).contains("  1.2 KB in generated folders across 2 projects\n  800 bytes dependencies   400 bytes next.js output\n")
+    }
+}
+
+test "build output counts without dependencies, from a build or from dev" {
+    let cases = [(USES_NEXT, "build-manifest.json"), (USES_NEXT, "dev/build-manifest.json"), ("{\"devDependencies\":{\"next\":\"1\"}}", "build-manifest.json")].to_vec()
+    for (manifest, marker) in cases {
+        provide { std.sys.MemFs } {
+            make_build("app", manifest, marker, 40)?
+            let r = report_on("/code")?
+            assert items_of(r) == "app/.next next_output 40" && r.protected.is_empty()
+            assert r.projects[0].items[0].evidence[1] == "app/.next/$marker"
+        }
+    }
+}
+
+test "a lookalike is protected, says why, and isn't counted" {
+    let cases: Vec<(str, str, str)> = [
+        ("{}", "build-manifest.json", "package.json doesn't list next"),
+        ("{\"name\":\"next\",\"dependencies\":{\"next-auth\":\"1\"}}", "build-manifest.json", "package.json doesn't list next"),
+        ("{\"dependencies\":\"next\"}", "build-manifest.json", "package.json doesn't list next"),
+        ("oops", "build-manifest.json", "package.json is not a valid manifest"),
+        (USES_NEXT, "", "no next.js build inside"),
+    ]
+    for (manifest, marker, why) in cases {
+        provide { std.sys.MemFs } {
+            make_build("app", manifest, marker, 40)?
+            let r = report_on("/code")?
+            assert r.projects.is_empty() && r.measured_bytes == 0 && r.protected.len() == 1
+            assert r.protected[0].path == "app/.next" && r.protected[0].reason == why
+        }
+    }
+}
+
+test "a marker that isn't a file proves nothing, and a linked .next isn't followed" {
+    provide { std.sys.MemFs } {
+        make_build("app", USES_NEXT, "", 40)?
+        std.sys.Fs.make_dir_all("/code/app/.next/build-manifest.json")?
+        assert report_on("/code")?.projects.is_empty()
+    }
+    provide { std.sys.MemFs } {
+        make_build("app", USES_NEXT, "build-manifest.json", 40)?
+        std.sys.Fs.rename("/code/app/.next", "/outside")?
+        std.sys.Fs.symlink("/outside", "/code/app/.next")?
+        assert report_on("/code")?.projects.is_empty()
+    }
+}
+
+test "projects copied into build output aren't listed on their own" {
+    provide { std.sys.MemFs } {
+        make_build("app", USES_NEXT, "build-manifest.json", 40)?
+        add_project("/code/app/.next/standalone", 100)?
+        assert items_of(report_on("/code")?).starts_with("app/.next next_output ") && report_on("/code")?.projects.len() == 1
+    }
+}
+
+test "build output that can't be read in full is incomplete, and a fresh build makes the project recent" {
+    provide { std.sys.MemFs } {
+        make_build("app", USES_NEXT, "build-manifest.json", 40)?
+        touch("/code/app/.next/page.js", 9)?
+        assert change_date("app") == "1970-01-10T00:00:00Z"
+        std.sys.Fs.make_dir_all("/code/app/.next/locked")?
+        provide { LockedInReport } {
+            let r = report_on("/code")?
+            assert !r.complete && !r.projects[0].items[0].complete && r.issues[0].path == "app/.next/locked"
+        }
+    }
+}
+
+test "show explains the build output" {
+    provide { std.sys.MemFs } {
+        make_build("app", USES_NEXT, "build-manifest.json", 40)?
+        let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
+        assert d.page(plain(), today()) == """
+
+  ichor   app
+
+  .next   40 bytes
+  /code/app/.next
+
+  last change   20817 days ago
+  proof         app/package.json
+                app/.next/build-manifest.json
+  get it back   build or run the app again
+  cost          the next build takes longer
+
+  ichor only shows build output for now. clean leaves it alone.
+
+
+"""
+        assert !has_capital(d.page(plain(), today()))
+    }
+}
+
+test "clean still moves only the dependencies" {
+    provide { std.sys.MemFs, PretendTrash } {
+        make_named("a")?
+        std.sys.Fs.make_dir_all("/Users/me/code/a/.next")?
+        std.sys.write_text("/Users/me/code/a/package.json", USES_NEXT)?
+        std.sys.write_text("/Users/me/code/a/.next/build-manifest.json", "{}")?
+        let .Some(d) = report_on("/Users/me/code")?.project("a") else { assert false; return }
+        let p = d.plan(today(), "/Users/me")
+        assert d.project.items.len() == 2 && p.ready && p.moves.len() == 1 && p.moves[0].path == "a/node_modules"
+        assert receipt_for("a", false)?.complete
+        assert std.sys.Fs.exists("/Users/me/code/a/.next/build-manifest.json")? && !std.sys.Fs.exists("/Users/me/code/a/node_modules")?
+        // With only build output left, there is nothing clean may take.
+        let .Some(rest) = report_on("/Users/me/code")?.project("a") else { assert false; return }
+        let none = rest.plan(today(), "/Users/me")
+        assert !none.ready && !none.only_yours && none.moves.is_empty() && none.blockers == ["there are no dependencies to move"]
+    }
+}

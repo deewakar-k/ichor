@@ -4,6 +4,10 @@ namespace ichor
 /// Bumped whenever a field changes meaning or goes away, so programs reading the JSON can tell.
 const SCHEMA_VERSION: u64 = 1
 
+/// What a `ReportItem` can be.
+const DEPENDENCIES: str = "dependencies"
+const NEXT_OUTPUT: str = "next_output"
+
 @derive(std.Json)
 pub struct Report {
     pub schema_version: u64,
@@ -31,13 +35,15 @@ pub struct ReportProject {
 @derive(std.Json)
 pub struct ReportItem {
     pub path: str,
+    /// `dependencies` or `next_output`.
     pub kind: str,
     pub bytes: u64,
     pub complete: bool,
     pub contents: Contents,
     /// The files that prove what this folder is.
     pub evidence: Vec<str>,
-    /// The command that recreates the folder, or empty when ichor can't tell which one is right.
+    /// The command that recreates the folder, or empty when ichor can't tell which one is right. Always
+    /// empty for build output, because each project names its own build command.
     pub restore_command: str,
     /// Where to run it.
     pub restore_folder: str,
@@ -91,26 +97,14 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
     let projects: Vec<ReportProject> = []
     let measured: u64 = 0
     for project in scan.projects {
-        let size = project.dependencies
-        measured += size.bytes
-        for u in size.unmeasured { issues.push(Finding { path: std.path.relative(root, u.path), reason: u.reason.clone() }) }
-        let evidence: Vec<str> = [std.path.relative(root, std.path.join(project.path, "package.json"))]
-        if project.lockfile_folder != project.path { evidence.push(std.path.relative(root, std.path.join(project.lockfile_folder, "package.json"))) }
-        for name in project.lockfiles { evidence.push(std.path.relative(root, std.path.join(project.lockfile_folder, name))) }
-        let item = ReportItem {
-            path: std.path.relative(root, std.path.join(project.path, "node_modules")),
-            kind: "dependencies",
-            bytes: size.bytes,
-            complete: size.unmeasured.is_empty(),
-            contents: size.contents,
-            evidence,
-            restore_command: restore_command(project.lockfiles),
-            restore_folder: std.path.relative(root, project.lockfile_folder),
-            strays: [Finding { path: std.path.relative(root, x.path), reason: x.reason.clone() } for x in project.strays],
-            // Every inside check ran, but only over what could be read.
-            contents_checked: size.unmeasured.is_empty(),
+        let items: Vec<ReportItem> = []
+        if project.dependencies is .Some(found) { items.push(dependencies_item(root, project.path, found)) }
+        if project.build is .Some(found) { items.push(build_item(root, project.path, found)) }
+        for item in items { measured += item.bytes }
+        for size in sizes_in(project) {
+            for u in size.unmeasured { issues.push(Finding { path: std.path.relative(root, u.path), reason: u.reason.clone() }) }
         }
-        projects.push(ReportProject { path: std.path.relative(root, project.path), last_changed: if project.changed is .Some(t) { .Some(std.time.format_rfc3339(t)) } else { .None }, items: [move item] })
+        projects.push(ReportProject { path: std.path.relative(root, project.path), last_changed: if project.changed is .Some(t) { .Some(std.time.format_rfc3339(t)) } else { .None }, items })
     }
     std.sort.sort_by_key(mut issues) { issue => issue.path.clone() }
     Report {
@@ -121,6 +115,49 @@ pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoErro
         projects,
         protected: [Finding { path: std.path.relative(root, f.path), reason: f.reason.clone() } for f in scan.protected],
         issues,
+    }
+}
+
+priv fn sizes_in(project: Project) -> Vec<TreeSize> {
+    let sizes: Vec<TreeSize> = []
+    if project.dependencies is .Some(d) { sizes.push(d.size.clone()) }
+    if project.build is .Some(b) { sizes.push(b.size.clone()) }
+    sizes
+}
+
+priv fn dependencies_item(root: str, project: str, found: Dependencies) -> ReportItem {
+    let evidence: Vec<str> = [std.path.relative(root, std.path.join(project, "package.json"))]
+    if found.lockfile_folder != project { evidence.push(std.path.relative(root, std.path.join(found.lockfile_folder, "package.json"))) }
+    for name in found.lockfiles { evidence.push(std.path.relative(root, std.path.join(found.lockfile_folder, name))) }
+    ReportItem {
+        path: std.path.relative(root, std.path.join(project, "node_modules")),
+        kind: DEPENDENCIES,
+        bytes: found.size.bytes,
+        complete: found.size.unmeasured.is_empty(),
+        contents: found.size.contents,
+        evidence,
+        restore_command: restore_command(found.lockfiles),
+        restore_folder: std.path.relative(root, found.lockfile_folder),
+        strays: [Finding { path: std.path.relative(root, x.path), reason: x.reason.clone() } for x in found.strays],
+        // Every inside check ran, but only over what could be read.
+        contents_checked: found.size.unmeasured.is_empty(),
+    }
+}
+
+priv fn build_item(root: str, project: str, found: NextBuild) -> ReportItem {
+    ReportItem {
+        path: std.path.relative(root, std.path.join(project, ".next")),
+        kind: NEXT_OUTPUT,
+        bytes: found.size.bytes,
+        complete: found.size.unmeasured.is_empty(),
+        contents: found.size.contents,
+        evidence: [std.path.relative(root, std.path.join(project, "package.json")), std.path.relative(root, std.path.join(project, found.marker))],
+        // Each project names its own build command, so ichor doesn't guess it.
+        restore_command: "",
+        restore_folder: std.path.relative(root, project),
+        strays: [],
+        // ichor only measures build output so far.
+        contents_checked: false,
     }
 }
 

@@ -10,15 +10,22 @@ const BAR_WIDTH: u64 = 24
 pub fn Report.summary(report: Report, s: Style, now: std.time.Timestamp) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Dim, std.text.escape_term_hazards(report.root))}\n\n"
     if report.projects.is_empty() {
-        out.push("  no dependency folders found here.\n")
+        out.push("  no dependency or next.js folders found here.\n")
         out.push("  ${paint(s, .Dim, "try a parent folder containing your projects.")}\n")
     } else {
         push_rows(mut out, report, s, now)
         let count = report.projects.len()
         let noun = if count == 1 { "project" } else { "projects" }
         let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
-        let rest = paint(s, .Dim, "in dependency folders across $count $noun")
+        let built: u64 = 0
+        let any_build = false
+        for p in report.projects { for i in p.items { if i.kind == NEXT_OUTPUT {
+            built += i.bytes
+            any_build = true
+        } } }
+        let rest = paint(s, .Dim, "in ${if any_build { "generated" } else { "dependency" }} folders across $count $noun")
         out.push("\n  $least${paint(s, .Key, human_size(report.measured_bytes))} $rest\n")
+        if any_build { out.push("  ${paint(s, .Dim, "${human_size(report.measured_bytes - built)} dependencies   ${human_size(built)} next.js output")}\n") }
     }
     if !report.protected.is_empty() {
         out.push("\n  ${paint(s, .Dim, "not counted")}\n")
