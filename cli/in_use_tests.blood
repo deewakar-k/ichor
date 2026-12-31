@@ -24,12 +24,11 @@ test "the short list says how many are left alone, and JSON says why" {
         add_npm_cache("/Users/me")?
         std.sys.Clock.Test.advance(std.time.seconds(5 * 86400))
         let text = say("scan", "")?.1
-        // The age of a cache says nothing about whether it can be made again.
-        assert text.starts_with("  12 bytes  package caches        npm\n   4 bytes  project dependencies  2 projects, 2 left alone\n")
-        for i in scanned()?.items { assert i.left_alone == (if i.kind == "package_cache" { .None } else { .Some("in use") }) }
+        assert text.starts_with("  12 bytes  package caches        npm, left alone\n   4 bytes  project dependencies  2 projects, all left alone\n")
+        for i in scanned()?.items { assert i.left_alone == (.Some(if i.kind == "package_cache" { "only shown for now" } else { "in use" })) }
         std.sys.Clock.Test.advance(std.time.seconds(40 * 86400))
-        assert !say("scan", "")?.1.contains("left alone")
-        for i in scanned()?.items { assert i.left_alone is .None }
+        assert say("scan", "")?.1.contains("project dependencies  2 projects\n")
+        for i in scanned()?.items { assert (i.left_alone is .None) == (i.kind == "dependencies") }
     }
 }
 
@@ -41,6 +40,28 @@ test "when ichor can't tell the age, the project is left alone" {
         provide { Locked } { provide { PretendTrash } {
             assert say("scan --verbose", "")?.1.contains("  ~/code/app/node_modules           unknown  can't tell if it's in use\n")
             assert say("scan", "")?.1.contains("  2 projects, 1 left alone\n")
+        } }
+    }
+}
+
+test "a real scan leaves your own files, build output and unread folders alone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        set_up()?
+        std.sys.write_text("$APP/photo.jpg", "x")?
+        std.sys.write_text("/Users/me/code/clients/chat/package.json", "{\"dependencies\":{\"next\":\"16\"}}")?
+        std.sys.Fs.make_dir_all("/Users/me/code/clients/chat/.next")?
+        std.sys.write_text("/Users/me/code/clients/chat/.next/build-manifest.json", "{}")?
+        std.sys.Fs.make_dir_all("/Users/me/code/old/node_modules/react/locked")?
+        std.sys.write_text("/Users/me/code/old/package.json", "{}")?
+        std.sys.write_text("/Users/me/code/old/package-lock.json", "{\"packages\":{\"node_modules/react\":{}}}")?
+        std.sys.Clock.Test.advance(std.time.seconds(400 * 86400))
+        provide { Locked } { provide { PretendTrash } {
+            let text = say("scan --verbose", "")?.1
+            assert text.contains("  ~/code/app/node_modules           400 days ago  1 thing inside may be yours\n")
+            assert text.contains("  ~/code/clients/chat/.next  400 days ago  only shown for now\n")
+            assert text.contains("  ~/code/clients/chat/node_modules  400 days ago\n")
+            assert text.contains("  ~/code/old/node_modules           unknown  couldn't be fully read\n")
+            assert say("scan", "")?.1.contains("  3 projects, 2 left alone  incomplete\n")
         } }
     }
 }

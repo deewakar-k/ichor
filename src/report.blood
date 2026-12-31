@@ -53,7 +53,7 @@ pub struct ReportItem {
     /// Whether ichor looked inside for the person's own files. While false, nothing here says the
     /// folder is safe to remove.
     pub contents_checked: bool,
-    /// Why clean would leave this alone. Null only means no reason was found so far.
+    /// Why clean must leave this alone, or null when `judge` found no reason to.
     pub left_alone: Option<str> = .None,
 }
 

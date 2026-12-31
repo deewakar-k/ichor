@@ -44,7 +44,7 @@ test "looking: a scan, for people and for programs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         let (listed, list) = say("scan /Users/me/code", "")?
-        assert listed == 0 && list == "  4 bytes  project dependencies  2 projects, 2 left alone\n\nsearched: /Users/me/code\n\n4 bytes found - 2 items - <0.1s\n"
+        assert listed == 0 && list == "  4 bytes  project dependencies  2 projects, all left alone\n\nsearched: /Users/me/code\n\n4 bytes found - 2 items - <0.1s\n"
         let (_, list_json) = say("scan /Users/me/code --json", "")?
         assert std.json.decode<ichor.Report>(list_json)?.items.len() == 2
         assert std.sys.Fs.exists(APP)? && !std.sys.Fs.exists("/Users/me/Library")?

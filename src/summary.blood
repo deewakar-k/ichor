@@ -98,7 +98,9 @@ priv fn kind_name(kind: str) -> str {
 /// Whose storage it is: tools by name, projects only by how many. Then how many clean must leave alone.
 priv fn note_on(group: Group) -> str {
     let whose = if group.kind == PACKAGE_CACHE { std.text.escape_term_hazards(std.text.join(group.owners, ", ")) } else { counted(group.owners.len(), "project") }
-    if group.left_alone == 0 { whose } else { "$whose, ${group.left_alone} left alone" }
+    if group.left_alone == 0 { return whose }
+    if group.left_alone < group.owners.len() { return "$whose, ${group.left_alone} left alone" }
+    "$whose, ${if group.left_alone == 1 { "left alone" } else { "all left alone" }}"
 }
 
 priv fn push_groups(mut out: str, report: Report, s: Style) {
@@ -123,8 +125,9 @@ priv fn push_items(mut out: str, report: Report, items: Vec<ReportItem>, s: Styl
         let size = human_size(i.bytes)
         let age = paint(s, if in_use(i.last_changed, now) { .Warn } else { .Dim }, age_of(i.last_changed, now))
         out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(report.shown(i.path), column)}  $age")
-        if !i.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
-        if i.left_alone is .Some(reason) { out.push("  ${paint(s, .Dim, reason)}") }
+        if i.left_alone is .Some(reason) {
+            out.push("  ${paint(s, if i.complete { .Dim } else { .Warn }, reason)}")
+        } else if !i.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }
 }

@@ -4,16 +4,30 @@ namespace ichor
 /// A project that changed more recently than this is in use.
 const IN_USE_DAYS: i64 = 30
 
-/// Marks everything in `report` that clean must leave alone, with the reason.
-pub fn Report.judge(mut report: Report, now: std.time.Timestamp) {
-    for i in 0..report.items.len() { report.items[i].left_alone = reason_to_leave_alone(report.items[i], now) }
+/// Marks everything in `report` that clean must leave alone, with the reason. `home` is the real
+/// location of the person's home folder.
+pub fn Report.judge(mut report: Report, now: std.time.Timestamp, home: str) {
+    for i in 0..report.items.len() {
+        let target = std.path.normalize(std.path.join(report.root, report.items[i].path))
+        report.items[i].left_alone = reason_to_leave_alone(report.items[i], target, now, home)
+    }
 }
 
-/// A package cache is never in use this way: tools add to it on every install, and can always fill it again.
-priv fn reason_to_leave_alone(item: ReportItem, now: std.time.Timestamp) -> Option<str> {
-    if item.kind == PACKAGE_CACHE { return .None }
-    if date_in(item.last_changed) is .None { return .Some("can't tell if it's in use") }
-    if in_use(item.last_changed, now) { .Some("in use") } else { .None }
+/// The first reason that applies to `item`, found at `target`. Doubts about what is inside come first,
+/// because waiting doesn't make those go away.
+priv fn reason_to_leave_alone(item: ReportItem, target: str, now: std.time.Timestamp, home: str) -> Option<str> {
+    if !item.complete { return .Some("couldn't be fully read") }
+    if !item.strays.is_empty() { return .Some("${counted(item.strays.len(), "thing")} inside may be yours") }
+    if item.contents.others > 0 { return .Some("holds something that isn't a file, a folder or a link") }
+    // A package cache changes on every install, so its age says nothing.
+    if item.kind != PACKAGE_CACHE {
+        if date_in(item.last_changed) is .None { return .Some("can't tell if it's in use") }
+        if in_use(item.last_changed, now) { return .Some("in use") }
+    }
+    // Every kind starts out here. It leaves this rule once its own checks for a person's files exist.
+    if item.kind != DEPENDENCIES { return .Some("only shown for now") }
+    if !item.contents_checked { return .Some("couldn't be checked for files of your own") }
+    risky_place(target, home)
 }
 
 /// Whether `last_changed` is in the last 30 days. A date in the future counts, because it can't be trusted.

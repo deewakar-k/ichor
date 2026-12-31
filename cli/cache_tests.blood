@@ -25,8 +25,8 @@ test "npm's cache is listed beside project storage, and nothing else in its fold
         std.sys.write_text("/Users/me/.npm/_logs/today.log", "private")?
         std.sys.write_text("/Users/me/.npmrc", "secret")?
         assert say("scan", "")? == (0, """
-  12 bytes  package caches        npm
-   4 bytes  project dependencies  2 projects, 2 left alone
+  12 bytes  package caches        npm, left alone
+   4 bytes  project dependencies  2 projects, all left alone
 
 searched: ~/code
 elsewhere: ichor scan <folder>
@@ -34,7 +34,7 @@ elsewhere: ichor scan <folder>
 16 bytes found - 3 items - <0.1s
 
 """)
-        assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago\n")
+        assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago  only shown for now\n")
         let item = scanned()?.items[0].clone()
         assert item.kind == "package_cache" && item.path == ".npm/_cacache" && item.owner == "npm" && item.bytes == 12
         assert item.evidence == [".npm/_cacache/content-v2", ".npm/_cacache/index-v5"]
@@ -104,7 +104,7 @@ test "a cache that can't be read makes the scan partial" {
         std.sys.Fs.make_dir_all("$CACHE/content-v2/locked")?
         provide { LockedCache } { provide { PretendTrash } {
             let (status, out) = say("scan", "")?
-            assert status == 3 && out.contains("  12 bytes  package caches        npm  incomplete\n") && out.contains("at least 16 bytes found")
+            assert status == 3 && out.contains("  12 bytes  package caches        npm, left alone  incomplete\n") && out.contains("at least 16 bytes found")
             assert out.contains("\n  ~/.npm/_cacache/content-v2/locked: permission denied\n")
         } }
         provide { NoCache } { provide { PretendTrash } {
