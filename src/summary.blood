@@ -1,8 +1,8 @@
-/// The list a scan prints: how much each kind of storage takes, then the totals. Pure text.
+/// What a scan prints: how much each kind of storage takes, or every path, then the totals. Pure text.
 namespace ichor
 
-/// A name wider than this doesn't widen the column, so one long name can't push every age away.
-const NAME_COLUMN_MAX: u64 = 40
+/// A name wider than this doesn't widen the column, so one long name can't push every note away.
+const NAME_COLUMN_MAX: u64 = 60
 
 /// `report` for a person to read, after a scan that took `took_ms`. Names are never cut short.
 pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
@@ -11,6 +11,24 @@ pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
         push_groups(mut out, report, s)
         out.push("\n")
     }
+    push_ending(mut out, report, s, took_ms)
+    out
+}
+
+/// The same as `summary`, with every path listed under its kind.
+pub fn Report.details(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64) -> str {
+    let out = ""
+    for g in groups_in(report) {
+        out.push("${label(kind_name(g.kind), s)} ${paint(s, .Strong, human_size(g.bytes))}\n")
+        push_items(mut out, report, [i.clone() for i in report.items if i.kind == g.kind], s, now)
+        out.push("\n")
+    }
+    push_ending(mut out, report, s, took_ms)
+    out
+}
+
+/// What was left out, where ichor looked, and the totals.
+priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
     if !report.protected.is_empty() {
         out.push("${label("not counted", s)}\n")
         let column = name_column([report.shown(f.path) for f in report.protected])
@@ -22,7 +40,6 @@ pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
     out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
     if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
     out.push("\n${report.totals(s, took_ms)}\n")
-    out
 }
 
 /// The closing line: how much was found, in how many items, and how long looking took.
@@ -83,6 +100,20 @@ priv fn push_groups(mut out: str, report: Report, s: Style) {
         let size = human_size(g.bytes)
         out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(kind_name(g.kind), column)}  ${paint(s, .Dim, counted(g.count, "project"))}")
         if !g.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
+        out.push("\n")
+    }
+}
+
+/// One line for each of `items`: size, path and how long ago it was used.
+priv fn push_items(mut out: str, report: Report, items: Vec<ReportItem>, s: Style, now: std.time.Timestamp) {
+    let column = name_column([report.shown(i.path) for i in items])
+    let widest: u64 = 0
+    for i in items { widest = std.num.max(widest, human_size(i.bytes).len()) }
+    for i in items {
+        let size = human_size(i.bytes)
+        let age = paint(s, if is_recent(i.last_changed, now) { .Warn } else { .Dim }, age_of(i.last_changed, now))
+        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(report.shown(i.path), column)}  $age")
+        if !i.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }
 }

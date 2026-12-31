@@ -132,3 +132,24 @@ test "an incomplete scan that found nothing doesn't claim there is nothing" {
     r.complete = false
     assert r.summary(plain(), 0).ends_with("\nnothing found in what could be read · <0.1s\n")
 }
+
+test "the full list names every item once, and marks recent and unread ones" {
+    let r = sample()
+    r.complete = false
+    r.items[0].last_changed = .Some("2026-12-29T11:00:00Z")
+    r.items[1].last_changed = .None
+    r.items[1].complete = false
+    r.items.push(sample_item("x\u{1b}[2Jy", "next_output", 50))
+    r.protected = []
+    let text = r.details(plain(), today(), 0)
+    assert text.starts_with("project dependencies: 6.2 MB\n  5.2 MB  old-storefront/folder  1 day ago\n  1.0 MB  clients/chat/folder    unknown  incomplete\n\nnext.js output: 50 bytes\n")
+    assert text.contains("  x\\x1b[2Jy/folder  147 days ago\n") && text.ends_with("\nat least 6.2 MB found · 3 items · <0.1s\n")
+    let colored = r.details(Style { color: true, unicode: true }, today(), 0)
+    assert uncolored(colored) == text && colored.contains("\u{1b}[38;2;209;188;140m1 day ago") && !colored.contains("\u{1b}[2J")
+}
+
+test "a full list of nothing looks like the short one" {
+    let r = sample()
+    r.items = []
+    assert r.details(plain(), today(), 0) == r.summary(plain(), 0)
+}

@@ -39,7 +39,7 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
     let items = [i.clone() for i in project.items if i.kind == DEPENDENCIES]
     if items.is_empty() { blockers.push("there are no dependencies to move") }
     if !detail.complete { blockers.push("part of the project couldn't be read") }
-    if project.recent(now) { cautions.push("the project changed ${project.age(now)}, so you may be using it") }
+    if is_recent(project.last_changed, now) { cautions.push("the project changed ${age_of(project.last_changed, now)}, so you may be using it") }
     let moves: Vec<PlannedMove> = []
     let yours: u64 = 0
     for item in items {

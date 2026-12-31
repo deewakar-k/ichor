@@ -17,6 +17,7 @@ const HELP: str = """
 
   more
     ichor scan <folder>   look only in that folder
+    ichor scan --verbose  list every path
     ichor scan --json     for programs and agents
     clean and undo need a person at a terminal.
     exit codes: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure
@@ -38,18 +39,19 @@ enum Request {
 /// Exit status: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure.
 pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } {
     let json = args.contains("--json")
-    let request = parse([a.clone() for a in args if a != "--json"])
+    let verbose = args.contains("--verbose")
+    let request = parse([a.clone() for a in args if a != "--json" && a != "--verbose"])
     let folder = match request {
         .Scan { folder: .Some(folder) } | .Clean { folder, .. } => folder.clone(),
         _ => "your home folder",
     }
-    if request is .Wrong || (json && !(request is .Scan { .. })) {
+    if request is .Wrong || ((json || verbose) && !(request is .Scan { .. })) {
         std.sys.Stdio.eprintln("that isn't something ichor understands. try: ichor --help")
         return 2
     }
     try {
         match request {
-            .Scan { folder } => scan(folder, json)?,
+            .Scan { folder } => scan(folder, json, verbose)?,
             .Clean { project, folder } => clean(project, folder)?,
             .Undo => undo()?,
             .Help => {
@@ -92,7 +94,7 @@ priv fn style() -> ichor.Style needs { std.sys.Env, std.sys.Stdio } { ichor.Styl
 
 priv fn clean_name(text: str) -> str { std.text.escape_term_hazards(text) }
 
-priv fn scan(named: Option<str>, json: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn scan(named: Option<str>, json: bool, verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
     let started = std.sys.Clock.now()
     let report = if named is .Some(folder) { ichor.report_on(folder)? } else {
         let home = ichor.home_folder()
@@ -102,7 +104,8 @@ priv fn scan(named: Option<str>, json: bool) -> u8 needs { std.sys.Clock, std.sy
         }
         ichor.report_on_usual_folders(home)?
     }
-    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else { report.summary(style(), (std.sys.Clock.now() - started) / 1_000_000) })?
+    let took = (std.sys.Clock.now() - started) / 1_000_000
+    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else if verbose { report.details(style(), std.sys.Clock.wall(), took) } else { report.summary(style(), took) })?
     if report.complete { return 0 }
     let count = report.issues.len()
     std.sys.Stdio.eprintln("$count ${if count == 1 { "item" } else { "items" }} couldn't be read. totals cover only what was checked.")

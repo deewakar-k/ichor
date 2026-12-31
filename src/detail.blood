@@ -42,20 +42,6 @@ pub fn ReportProject.bytes(project: ReportProject) -> u64 {
     total
 }
 
-/// How long ago the project last changed, in words.
-pub fn ReportProject.age(project: ReportProject, now: std.time.Timestamp) -> str {
-    if project.changed() is .Some(then) { ago(then, now) } else { "unknown" }
-}
-
-/// Whether the project changed in the last week. Such a project is probably in use.
-pub fn ReportProject.recent(project: ReportProject, now: std.time.Timestamp) -> bool {
-    if project.changed() is .Some(then) { now.ns / HOUR_NS - then.ns / HOUR_NS < 7 * 24 } else { false }
-}
-
-priv fn ReportProject.changed(project: ReportProject) -> Option<std.time.Timestamp> {
-    if project.last_changed is .Some(text) { (try std.time.parse_rfc3339(text)).ok() } else { .None }
-}
-
 /// Whether every part of the project could be read.
 pub fn ReportProject.complete(project: ReportProject) -> bool {
     for item in project.items { if !item.complete { return false } }

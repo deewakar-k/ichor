@@ -24,6 +24,8 @@ test "everything ichor says is lowercase" {
     r.items[1].last_changed = .None
     pages.push(r.summary(plain(), 0))
 
+    pages.push(r.details(plain(), today(), 0))
+
     let d = checked_project()
     pages.push(plan_at_home(d).body(plain()))
     d.complete = false

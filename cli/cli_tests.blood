@@ -274,7 +274,7 @@ test "names can't send commands to the terminal" {
         std.sys.Fs.rename("/Users/me/code/clients", "/Users/me/code/cl\u{1b}[2J")?
         std.sys.Fs.make_dir_all("/Users/me/code/\u{1b}[2J/locked")?
         provide { Locked } { provide { PretendTrash } {
-            for command in ["scan /Users/me/code", "clean chat /Users/me/code", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J /Users/me/code"] {
+            for command in ["scan /Users/me/code", "scan --verbose", "clean chat /Users/me/code", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J /Users/me/code"] {
                 assert !say(command, "")?.1.contains("\u{1b}")
             }
             assert say("clean chat /Users/me/code", "")?.1.contains("did you mean:")
@@ -299,7 +299,7 @@ test "looking works on a disk that can't be written to" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         provide { NoChanges } { provide { PretendTrash } {
-            for command in ["scan", "scan /Users/me/code"] {
+            for command in ["scan", "scan /Users/me/code", "scan --verbose"] {
                 assert say(command, "")?.0 == 0 && say("$command --json", "")?.0 == 0
             }
         } }
@@ -325,7 +325,7 @@ test "programs get only JSON on stdout, or nothing at all" {
 test "color appears only on a terminal, and never in JSON" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
-        for command in ["scan", "scan /Users/me/code"] {
+        for command in ["scan", "scan /Users/me/code", "scan --verbose"] {
             std.sys.Env.Test.set("NO_COLOR", "")
             std.sys.Stdio.Capture.set_tty(true)
             assert say(command, "")?.1.contains("\u{1b}[") && !say("$command --json", "")?.1.contains("\u{1b}")

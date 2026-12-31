@@ -148,3 +148,34 @@ elsewhere: ichor scan <folder>
         assert json.contains("{\"kind\":\"next_output\",\"path\":\"code/app/.next\",\"owner\":\"code/app\",") && json.contains("\"path\":\"code/clients/chat/node_modules\",\"owner\":\"code/clients/chat\",")
     }
 }
+
+test "--verbose lists every path under its kind, and nothing else changes" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        set_up()?
+        std.sys.write_text("/Users/me/code/app/package.json", "{\"dependencies\":{\"next\":\"16\"}}")?
+        std.sys.Fs.make_dir_all("/Users/me/code/app/.next")?
+        std.sys.write_text("/Users/me/code/app/.next/build-manifest.json", "0123456789")?
+        std.sys.write_text("/Users/me/code/clients/chat/node_modules/react/index.js", "x")?
+        std.sys.Clock.Test.advance(std.time.seconds(147 * 86400))
+        let want = """
+next.js output: 10 bytes
+  10 bytes  ~/code/app/.next  147 days ago
+
+project dependencies: 5 bytes
+  3 bytes  ~/code/clients/chat/node_modules  147 days ago
+  2 bytes  ~/code/app/node_modules           147 days ago
+
+searched: ~/code
+elsewhere: ichor scan <folder>
+
+15 bytes found - 3 items - <0.1s
+
+"""
+        for command in ["scan --verbose", "--verbose", "--verbose scan"] { assert say(command, "")? == (0, want.clone()) }
+        assert say("scan /Users/me/code/clients --verbose", "")?.1.contains("\n  3 bytes  chat/node_modules  147 days ago\n")
+        // JSON always has everything, so it's the same either way.
+        assert say("scan --json --verbose", "")? == say("scan --json", "")?
+        for bad in ["undo --verbose", "clean app /Users/me/code --verbose", "--help --verbose"] { assert say(bad, "move\n")?.0 == 2 }
+        assert std.sys.Fs.exists(APP)? && say("--help", "")?.1.contains("ichor scan --verbose")
+    }
+}
