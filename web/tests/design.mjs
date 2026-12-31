@@ -44,6 +44,27 @@ try {
       }));
     assert.deepEqual(chips, ["ichor", "ichor undo"].map(text =>
       ({ text, filled: true, bordered: true, oneLine: true })));
+    // Commands stay on one line and fade before the copy button. Scrolling reaches the end.
+    const boxes = await page.locator(".command-box").evaluateAll(nodes => nodes.map(box => {
+      const code = box.querySelector("code");
+      const button = box.querySelector("button").getBoundingClientRect();
+      const inside = box.getBoundingClientRect();
+      const range = document.createRange();
+      range.selectNodeContents(code);
+      code.scrollLeft = code.scrollWidth;
+      const fade = parseFloat(getComputedStyle(code).paddingRight);
+      const end = range.getBoundingClientRect().right;
+      code.scrollLeft = 0;
+      return {
+        oneLine: range.getClientRects().length === 1,
+        fades: fade >= 24 && getComputedStyle(code).maskImage.includes("linear-gradient"),
+        endReadable: end <= code.getBoundingClientRect().right - fade + 1,
+        buttonClear: code.getBoundingClientRect().right <= button.left && button.right <= inside.right,
+      };
+    }));
+    assert.deepEqual(boxes, boxes.map(() =>
+      ({ oneLine: true, fades: true, endReadable: true, buttonClear: true })));
+    assert.equal(boxes.length, 2);
     assert.deepEqual(await page.locator("ol code").allTextContents(),
       ["ichor scan", "ichor clean", "ichor undo"]);
     await page.locator("summary").click();
