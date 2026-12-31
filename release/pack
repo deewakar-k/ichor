@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Makes what people download, in build/: the archive, its checksum and the installer. Publishes nothing.
-# With a folder after it, also puts them there, for the website: release/pack ../ichor-web/web/public
+# With a folder after it, also puts them there, for the website: release/pack web/public
 set -euo pipefail
 site=${1:+${1:A}}
 cd "${0:A:h}/.."
