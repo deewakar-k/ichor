@@ -27,7 +27,7 @@ This changes nothing. If it finds little, offer `ichor scan --deep --json`. It a
 
 ### 2. Explain
 
-Only items where `left_alone` is `null` can be cleaned. Add up their `bytes`. Don't use `measured_bytes`, which includes everything ichor won't touch.
+Only items where `left_alone` is `null` can be cleaned. Add up their `bytes`. Don't use `measured_bytes`, which includes everything ichor won't touch. Show sizes in GB of 1,000,000,000 bytes, so your numbers match ichor's and Finder's.
 
 Say, in this order:
 
