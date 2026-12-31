@@ -2,7 +2,6 @@
 /// A plan is only a description: nothing in this file can move, change or remove a file.
 namespace ichor
 
-@derive(std.Json)
 pub struct Plan {
     pub schema_version: u64,
     /// The real location of the scanned folder. Every other path is relative to it.
@@ -21,7 +20,6 @@ pub struct Plan {
 }
 
 /// One folder that would go to the Trash, with everything inside it.
-@derive(std.Json)
 pub struct PlannedMove {
     pub path: str,
     pub bytes: u64,
@@ -75,14 +73,7 @@ pub fn ProjectDetail.plan(detail: ProjectDetail, now: std.time.Timestamp, home: 
     }
 }
 
-pub fn Plan.to_json_line(plan: Plan) -> str { harmless_json(std.json.encode(plan)) }
-
-/// `plan` for a person who only wants to look.
-pub fn Plan.page(plan: Plan, s: Style) -> str {
-    "${plan.body(s)}\n  this is only a plan. nothing was moved.\n\n"
-}
-
-/// `plan` for a person to read, without saying what happens next.
+/// `plan` for a person to read before deciding.
 pub fn Plan.body(plan: Plan, s: Style) -> str {
     let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, "plan for ${std.text.escape_term_hazards(plan.project)}")}\n"
     for m in plan.moves {
@@ -104,4 +95,29 @@ pub fn Plan.body(plan: Plan, s: Style) -> str {
     for blocker in plan.blockers { push_fact(mut out, "not ready", paint(s, .Warn, blocker), s) }
     if plan.ready { push_fact(mut out, "ready", "nothing found that should stop it", s) }
     out
+}
+
+/// `path` from the root of the disk, safe to print.
+priv fn full_path(root: str, path: str) -> str {
+    std.text.escape_term_hazards(std.path.normalize(std.path.join(root, path)))
+}
+
+/// One `label   value` line, with values lined up.
+priv fn push_fact(mut out: str, label: str, value: str, s: Style) {
+    out.push("  ${paint(s, .Dim, label)}${std.text.repeat(" ", 14 - label.len())}$value\n")
+}
+
+/// Strays named on a page before the rest are only counted. JSON always has them all.
+const STRAYS_SHOWN: u64 = 10
+
+/// Names what inside `folder` may be the person's own, with paths that start at the folder's name.
+/// Prints nothing when there is nothing.
+priv fn push_strays(mut out: str, folder: str, strays: Vec<Finding>, s: Style) {
+    if strays.is_empty() { return }
+    let parent = std.path.parent(folder) ?? ""
+    out.push("\n  ${paint(s, .Warn, "may be yours")}\n")
+    for i in 0..std.num.min(strays.len(), STRAYS_SHOWN) {
+        out.push("  ${std.text.escape_term_hazards(std.path.relative(parent, strays[i].path))}   ${paint(s, .Dim, strays[i].reason)}\n")
+    }
+    if strays.len() > STRAYS_SHOWN { out.push("  ${paint(s, .Dim, "and ${strays.len() - STRAYS_SHOWN} more")}\n") }
 }

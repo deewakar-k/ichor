@@ -1,4 +1,4 @@
-/// Pages and lookups for a single project.
+/// Picking one project out of a report.
 namespace ichor
 
 priv fn two_chats() -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
@@ -27,41 +27,6 @@ test "a near miss suggests every project it could mean" {
     }
 }
 
-test "the page gives the full path, the proof, the way back and the warning" {
-    provide { std.sys.MemFs } {
-        let .Some(d) = two_chats()?.project("clients/chat") else { assert false; return }
-        assert d.page(plain(), today()) == """
-
-  ichor   clients/chat
-
-  node_modules   1.0 KB
-  /code/clients/chat/node_modules
-
-  last change   20817 days ago
-  proof         clients/chat/package.json
-                clients/chat/yarn.lock
-  get it back   yarn install
-  run it in     /code/clients/chat
-  cost          a fresh download: internet, and a login for any private packages
-
-  may be yours
-  node_modules/lib   not an installed package
-
-
-"""
-    }
-}
-
-test "two tools' lockfiles mean the page doesn't guess a command" {
-    provide { std.sys.MemFs } {
-        add_project("/code/app", 10)?
-        std.sys.write_text("/code/app/package-lock.json", "{}")?
-        let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-        assert d.page(plain(), today()).contains("  get it back   unclear: lockfiles from more than one tool\n")
-        assert !d.page(plain(), today()).contains("run it in")
-    }
-}
-
 test "only this project's problems are shown, and they make it incomplete" {
     provide { std.sys.MemFs } {
         add_project("/code/app", 10)?
@@ -72,31 +37,18 @@ test "only this project's problems are shown, and they make it incomplete" {
             let r = report_on("/code")?
             let .Some(bad) = r.project("app") else { assert false; return }
             assert !bad.complete && bad.issues.len() == 1 && bad.issues[0].path == "app/node_modules/locked"
-            let page = bad.page(plain(), today())
-            assert page.contains("  node_modules   at least 10 bytes\n")
-            assert page.contains("  couldn't read\n  app/node_modules/locked   permission denied\n")
+            assert bad.issues[0].reason == "permission denied" && bad.project.items[0].bytes == 10
             let .Some(good) = r.project("app2") else { assert false; return }
             assert good.complete && good.issues.is_empty()
         }
     }
 }
 
-test "the scanned folder itself can be shown" {
+test "the scanned folder itself can be a project" {
     provide { std.sys.MemFs } {
         add_project("/code", 10)?
         let .Some(d) = report_on("/code")?.project(".") else { assert false; return }
-        assert d.page(plain(), today()).contains("  /code/node_modules\n") && d.page(plain(), today()).contains("  run it in     /code\n")
-    }
-}
-
-test "hostile names are harmless on the page and exact in JSON" {
-    provide { std.sys.Host } {
-        let work = std.r#test.TempDir.with_prefix("ichor-detail")?
-        defer std.r#test.TempDir.close_quiet(move work)
-        let name = "a\u{1b}[2J\n\u{202e}b"
-        add_project("${work.path()}/$name", 10)?
-        let .Some(d) = report_on(work.path())?.project(name) else { assert false; return }
-        for text in [d.page(plain(), today()).replace("\n", ""), d.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
-        assert std.json.decode<ProjectDetail>(d.to_json_line())?.project.path == name
+        let page = d.plan(today(), "/Users/me").body(plain())
+        assert page.contains("  /code/node_modules\n") && page.contains("  run it in     /code\n")
     }
 }

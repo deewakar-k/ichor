@@ -99,31 +99,6 @@ test "build output that can't be read in full is incomplete, and a fresh build m
     }
 }
 
-test "show explains the build output" {
-    provide { std.sys.MemFs } {
-        make_build("app", USES_NEXT, "build-manifest.json", 40)?
-        let .Some(d) = report_on("/code")?.project("app") else { assert false; return }
-        assert d.page(plain(), today()) == """
-
-  ichor   app
-
-  .next   40 bytes
-  /code/app/.next
-
-  last change   20817 days ago
-  proof         app/package.json
-                app/.next/build-manifest.json
-  get it back   build or run the app again
-  cost          the next build takes longer
-
-  ichor only shows build output for now. clean leaves it alone.
-
-
-"""
-        assert !has_capital(d.page(plain(), today()))
-    }
-}
-
 test "clean still moves only the dependencies" {
     provide { std.sys.MemFs, PretendTrash } {
         make_named("a")?

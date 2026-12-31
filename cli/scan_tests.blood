@@ -45,7 +45,6 @@ test "a named folder is all that gets scanned" {
         set_up()?
         add_app("/Users/me/projects/blog")?
         assert found_by("scan /Users/me/projects")? == "/Users/me/projects: blog"
-        assert found_by("/Users/me/projects")? == "/Users/me/projects: blog"
         assert !say("scan /Users/me/projects", "")?.1.contains("elsewhere")
         assert say("scan /nowhere", "")?.1 == "cannot scan /nowhere: no such file or directory\n"
         for bad in ["scan a b", "scan --deep", "scan --jsno"] { assert say(bad, "")?.0 == 2 }

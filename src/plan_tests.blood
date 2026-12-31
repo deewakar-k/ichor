@@ -103,11 +103,11 @@ test "a socket inside is counted and blocks the plan" {
     }
 }
 
-test "the page says nothing moved, what would, what stays, and why not yet" {
+test "the page says what would move, what stays, and why not yet" {
     let d = checked_project()
     d.project.items[0].contents_checked = false
     d.project.last_changed = .Some("2026-12-30T07:00:00Z")
-    assert plan_at_home(d).page(plain()) == """
+    assert plan_at_home(d).body(plain()) == """
 
   ichor   plan for old
 
@@ -122,20 +122,17 @@ test "the page says nothing moved, what would, what stays, and why not yet" {
   think first   the project changed 5 hours ago, so you may be using it
   not ready     ichor couldn't check everything inside for files of your own
 
-  this is only a plan. nothing was moved.
-
-
 """
 }
 
 test "a ready plan says so, and hostile names stay harmless" {
     let d = checked_project()
-    assert plan_at_home(d).page(plain()).contains("  ready         nothing found that should stop it\n")
+    assert plan_at_home(d).body(plain()).contains("  ready         nothing found that should stop it\n")
     d.project.path = "x\u{1b}[2J"
     d.project.items[0].path = "x\u{1b}[2J/node_modules"
     let p = plan_at_home(d)
-    for text in [p.page(plain()).replace("\n", ""), p.to_json_line()] { assert std.text.escape_term_hazards(text) == text }
-    assert std.json.decode<Plan>(p.to_json_line())?.moves[0].path == "x\u{1b}[2J/node_modules"
+    let text = p.body(plain()).replace("\n", "")
+    assert std.text.escape_term_hazards(text) == text && p.moves[0].path == "x\u{1b}[2J/node_modules"
 }
 
 test "strays stop a plan and are named, a few at a time" {
@@ -143,12 +140,12 @@ test "strays stop a plan and are named, a few at a time" {
     d.project.items[0].strays = [Finding { path: "old/node_modules/wedding.jpg", reason: "a loose file" }]
     let p = plan_at_home(d)
     assert !p.ready && std.text.join(p.blockers, "; ") == "1 thing inside may be yours"
-    assert p.page(plain()).contains("\n  may be yours\n  node_modules/wedding.jpg   a loose file\n")
+    assert p.body(plain()).contains("\n  may be yours\n  node_modules/wedding.jpg   a loose file\n")
 
     d.project.items[0].strays = [Finding { path: "old/node_modules/f${i + 10}", reason: "a loose file" } for i in 0..12u64]
     let many = plan_at_home(d)
     assert many.moves[0].strays.len() == 12 && many.blockers[0] == "12 things inside may be yours"
-    let page = many.page(plain())
+    let page = many.body(plain())
     assert page.contains("f19 ") && !page.contains("f20 ") && page.contains("  and 2 more\n")
 }
 

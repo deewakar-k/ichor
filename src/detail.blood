@@ -1,7 +1,6 @@
-/// One project from a report, for a person or a program to read before deciding anything.
+/// One project picked out of a report, to plan its cleaning.
 namespace ichor
 
-@derive(std.Json)
 pub struct ProjectDetail {
     pub schema_version: u64,
     /// The real location of the scanned folder. Every other path is relative to it.
@@ -40,68 +39,4 @@ pub fn Report.similar(report: Report, path: str) -> Vec<str> {
     if path == "" { return [] }
     let wanted = std.text.ascii_lower_str(path)
     [p.path.clone() for p in report.projects if std.text.ascii_lower_str(p.path).contains(wanted)]
-}
-
-pub fn ProjectDetail.to_json_line(detail: ProjectDetail) -> str { harmless_json(std.json.encode(detail)) }
-
-/// `detail` for a person to read.
-pub fn ProjectDetail.page(detail: ProjectDetail, s: Style, now: std.time.Timestamp) -> str {
-    let out = "\n  ${paint(s, .Brand, "ichor")}   ${paint(s, .Strong, std.text.escape_term_hazards(detail.project.path))}\n"
-    for item in detail.project.items {
-        let least = if item.complete { "" } else { paint(s, .Warn, "at least ") }
-        out.push("\n  ${std.path.file_name(item.path) ?? item.path}   $least${paint(s, .Key, human_size(item.bytes))}\n")
-        out.push("  ${full_path(detail.root, item.path)}\n\n")
-        if item.path == detail.project.items[0].path { push_fact(mut out, "last change", paint(s, if detail.project.recent(now) { .Warn } else { .Plain }, detail.project.age(now)), s) }
-        for i in 0..item.evidence.len() {
-            push_fact(mut out, if i == 0 { "proof" } else { "" }, std.text.escape_term_hazards(item.evidence[i]), s)
-        }
-        if item.kind == NEXT_OUTPUT {
-            push_fact(mut out, "get it back", "build or run the app again", s)
-            push_fact(mut out, "cost", "the next build takes longer", s)
-            out.push("\n  ${paint(s, .Dim, "ichor only shows build output for now. clean leaves it alone.")}\n")
-            continue
-        }
-        if item.restore_command == "" {
-            push_fact(mut out, "get it back", paint(s, .Warn, "unclear: lockfiles from more than one tool"), s)
-        } else {
-            push_fact(mut out, "get it back", paint(s, .Strong, item.restore_command), s)
-            push_fact(mut out, "run it in", full_path(detail.root, item.restore_folder), s)
-        }
-        push_fact(mut out, "cost", "a fresh download: internet, and a login for any private packages", s)
-        push_strays(mut out, item.path, item.strays, s)
-        if !item.contents_checked {
-            out.push("\n  ${paint(s, .Warn, "ichor couldn't check everything inside for files of your own.")}\n")
-        }
-    }
-    if !detail.issues.is_empty() {
-        out.push("\n  ${paint(s, .Warn, "couldn't read")}\n")
-        for issue in detail.issues { out.push("  ${std.text.escape_term_hazards(issue.path)}   ${paint(s, .Dim, issue.reason)}\n") }
-    }
-    out.push("\n")
-    out
-}
-
-/// `path` from the root of the disk, safe to print.
-priv fn full_path(root: str, path: str) -> str {
-    std.text.escape_term_hazards(std.path.normalize(std.path.join(root, path)))
-}
-
-/// One `label   value` line, with values lined up.
-priv fn push_fact(mut out: str, label: str, value: str, s: Style) {
-    out.push("  ${paint(s, .Dim, label)}${std.text.repeat(" ", 14 - label.len())}$value\n")
-}
-
-/// Strays named on a page before the rest are only counted. JSON always has them all.
-const STRAYS_SHOWN: u64 = 10
-
-/// Names what inside `folder` may be the person's own, with paths that start at the folder's name.
-/// Prints nothing when there is nothing.
-priv fn push_strays(mut out: str, folder: str, strays: Vec<Finding>, s: Style) {
-    if strays.is_empty() { return }
-    let parent = std.path.parent(folder) ?? ""
-    out.push("\n  ${paint(s, .Warn, "may be yours")}\n")
-    for i in 0..std.num.min(strays.len(), STRAYS_SHOWN) {
-        out.push("  ${std.text.escape_term_hazards(std.path.relative(parent, strays[i].path))}   ${paint(s, .Dim, strays[i].reason)}\n")
-    }
-    if strays.len() > STRAYS_SHOWN { out.push("  ${paint(s, .Dim, "and ${strays.len() - STRAYS_SHOWN} more")}\n") }
 }

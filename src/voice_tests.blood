@@ -25,8 +25,7 @@ test "everything ichor says is lowercase" {
     pages.push(r.summary(plain(), today(), 0))
 
     let d = checked_project()
-    pages.push(d.page(plain(), today()))
-    pages.push(plan_at_home(d).page(plain()))
+    pages.push(plan_at_home(d).body(plain()))
     d.complete = false
     d.project.last_changed = .Some("2026-12-30T07:00:00Z")
     d.issues = [Finding { path: "old/node_modules/locked", reason: "permission denied" }]
@@ -34,10 +33,9 @@ test "everything ichor says is lowercase" {
     d.project.items[0].contents.others = 1
     d.project.items[0].restore_command = ""
     d.project.items[0].strays = [Finding { path: "old/node_modules/f$i", reason: "a loose file" } for i in 0..12u64]
-    pages.push(d.page(plain(), today()))
-    pages.push(plan_at_home(d).page(plain()))
+    pages.push(plan_at_home(d).body(plain()))
     d.project.items = []
-    pages.push(plan_at_home(d).page(plain()))
+    pages.push(plan_at_home(d).body(plain()))
     for page in pages { assert !has_capital(page) }
 }
 

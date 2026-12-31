@@ -40,21 +40,13 @@ priv fn say(command: str, typed: str) -> (u8, str) needs { std.sys.Clock, std.sy
     (status, "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}")
 }
 
-test "looking: list, show and plan, for people and for programs" {
+test "looking: a scan, for people and for programs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
-        let (listed, list) = say("/Users/me/code", "")?
+        let (listed, list) = say("scan /Users/me/code", "")?
         assert listed == 0 && list.contains("  app ") && list.contains("  clients/chat ") && list.contains(" found - 2 projects - <0.1s\n")
-        let (_, list_json) = say("/Users/me/code --json", "")?
+        let (_, list_json) = say("scan /Users/me/code --json", "")?
         assert std.json.decode<ichor.Report>(list_json)?.projects.len() == 2
-        let (shown, page) = say("show clients/chat /Users/me/code", "")?
-        assert shown == 0 && page.contains("  get it back   npm ci\n")
-        let (_, page_json) = say("show app /Users/me/code --json", "")?
-        assert std.json.decode<ichor.ProjectDetail>(page_json)?.project.path == "app"
-        let (planned, plan) = say("plan app /Users/me/code", "")?
-        assert planned == 0 && plan.contains("  this is only a plan. nothing was moved.\n")
-        let (_, plan_json) = say("plan app /Users/me/code --json", "")?
-        assert std.json.decode<ichor.Plan>(plan_json)?.ready
         assert std.sys.Fs.exists(APP)? && !std.sys.Fs.exists("/Users/me/Library")?
     }
 }
@@ -92,7 +84,7 @@ test "without a person at a terminal, clean and undo refuse before asking" {
         set_up()?
         std.sys.Stdio.Capture.set_tty(false)
         let (status, out) = say("clean app /Users/me/code", "move\n")?
-        assert status == 1 && out == "clean needs a person at a terminal. to only look, use: ichor plan app\n"
+        assert status == 1 && out == "clean needs a person at a terminal. to only look, use: ichor scan\n"
         let (undo_status, undo_out) = say("undo", "undo\n")?
         assert undo_status == 1 && undo_out == "undo needs a person at a terminal\n"
         assert std.sys.Fs.exists(APP)?
@@ -122,25 +114,24 @@ test "help, version and mistakes" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         let (_, help) = say("--help", "")?
-        for word in ["ichor show <project>", "ichor plan <project>", "ichor clean <project>", "ichor undo", "--json", "exit codes"] { assert help.contains(word) }
+        for word in ["ichor scan ", "ichor scan <folder>", "ichor clean ", "ichor undo", "--json", "exit codes"] { assert help.contains(word) }
+        for gone in ["ichor show", "ichor plan", "ichor [folder]"] { assert !help.contains(gone) }
         assert help == std.text.ascii_lower_str(help)
         assert say("--version", "")?.1 == "ichor 0.1.0\n"
-        for bad in ["show", "plan", "clean", "show app /Users/me/code extra", "undo now", "/Users/me/code --jsno", "clean app --force", "a b", "undo --json"] {
+        for bad in ["clean", "clean app /Users/me/code extra", "undo now", "scan /Users/me/code --jsno", "clean app --force", "a b", "undo --json"] {
             let (status, out) = say(bad, "move\n")?
             assert status == 2 && out.contains("try: ichor --help")
         }
-        let (missing, hint) = say("show chat /Users/me/code", "")?
+        let (missing, hint) = say("clean chat /Users/me/code", "")?
         assert missing == 1 && hint == "no project called chat here. did you mean:\n  clients/chat\n"
-        let (gone, why) = say("/nowhere", "")?
+        let (gone, why) = say("scan /nowhere", "")?
         assert gone == 1 && why == "cannot scan /nowhere: no such file or directory\n"
     }
 }
 
-test "without a folder, show, plan and clean use the one you're in" {
+test "without a folder, clean uses the one you're in" {
     // The disk in memory has no current folder, so this stops at what the words mean.
     assert parse([]) is .Scan { folder } && folder is .None
-    assert parse(["show", "app"]) is .Show { project, folder } && project == "app" && folder == "."
-    assert parse(["plan", "app"]) is .Plan { project, folder } && project == "app" && folder == "."
     assert parse(["clean", "app"]) is .Clean { project, folder } && project == "app" && folder == "."
     assert parse(["clean", "app", "/code"]) is .Clean { folder, .. } && folder == "/code"
 }
@@ -159,7 +150,7 @@ test "an incomplete scan exits 3 and names what it missed" {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
-            let (status, out) = say("/Users/me/code", "")?
+            let (status, out) = say("scan /Users/me/code", "")?
             assert status == 3 && out.contains("1 item couldn't be read. totals cover only what was checked.\n  locked: permission denied\n")
         } }
     }
@@ -254,15 +245,16 @@ test "when the trash refuses, nothing moved and the exit status is 1" {
     }
 }
 
-test "show and plan exit 3 when part of the project couldn't be read" {
+test "a project that couldn't be read in full can't be cleaned" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         std.sys.Fs.make_dir_all("$APP/react/locked")?
         provide { Locked } { provide { PretendTrash } {
-            assert say("show app /Users/me/code", "")?.0 == 3
-            let (status, out) = say("plan app /Users/me/code", "")?
-            assert status == 3 && out.contains("  not ready ")
-            let (missing, hint) = say("show nothing /Users/me/code", "")?
+            for typed in ["move\n", "move all\n"] {
+                let (status, out) = say("clean app /Users/me/code", typed)?
+                assert status == 1 && out.contains("  not ready ") && !out.contains("type move") && std.sys.Fs.exists(APP)?
+            }
+            let (missing, hint) = say("clean nothing /Users/me/code", "")?
             assert missing == 1 && hint.contains("some folders couldn't be read, so it may be in one of those.\n")
         } }
     }
@@ -271,7 +263,7 @@ test "show and plan exit 3 when part of the project couldn't be read" {
 test "a file isn't a folder to scan" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
-        let (status, out) = say("/Users/me/code/app/package.json", "")?
+        let (status, out) = say("scan /Users/me/code/app/package.json", "")?
         assert status == 1 && out == "cannot scan /Users/me/code/app/package.json: expected a folder, found a file\n"
     }
 }
@@ -282,10 +274,10 @@ test "names can't send commands to the terminal" {
         std.sys.Fs.rename("/Users/me/code/clients", "/Users/me/code/cl\u{1b}[2J")?
         std.sys.Fs.make_dir_all("/Users/me/code/\u{1b}[2J/locked")?
         provide { Locked } { provide { PretendTrash } {
-            for command in ["/Users/me/code", "show chat /Users/me/code", "show \u{1b}[2J /Users/me/code", "/\u{1b}[2J", "clean \u{1b}[2J /Users/me/code"] {
+            for command in ["scan /Users/me/code", "clean chat /Users/me/code", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J /Users/me/code"] {
                 assert !say(command, "")?.1.contains("\u{1b}")
             }
-            assert say("show chat /Users/me/code", "")?.1.contains("did you mean:")
+            assert say("clean chat /Users/me/code", "")?.1.contains("did you mean:")
         } }
     }
 }
@@ -307,7 +299,7 @@ test "looking works on a disk that can't be written to" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         provide { NoChanges } { provide { PretendTrash } {
-            for command in ["/Users/me/code", "show app /Users/me/code", "plan app /Users/me/code"] {
+            for command in ["scan", "scan /Users/me/code"] {
                 assert say(command, "")?.0 == 0 && say("$command --json", "")?.0 == 0
             }
         } }
@@ -319,11 +311,11 @@ test "programs get only JSON on stdout, or nothing at all" {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
-            assert say("/Users/me/code --json", "")?.0 == 3
+            assert say("scan /Users/me/code --json", "")?.0 == 3
             let json = std.sys.Stdio.Capture.stdout_text()?
             assert json.lines().len() == 1 && !std.json.decode<ichor.Report>(json)?.complete
             assert std.sys.Stdio.Capture.stderr_text()?.starts_with("1 item couldn't be read.")
-            for command in ["/nowhere --json", "show nope /Users/me/code --json", "plan nope /Users/me/code --json", "a b --json"] {
+            for command in ["scan /nowhere --json", "show app --json", "a b --json"] {
                 assert say(command, "")?.0 != 0 && std.sys.Stdio.Capture.stdout_text()? == ""
             }
         } }
@@ -333,7 +325,7 @@ test "programs get only JSON on stdout, or nothing at all" {
 test "color appears only on a terminal, and never in JSON" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
-        for command in ["/Users/me/code", "show app /Users/me/code", "plan app /Users/me/code"] {
+        for command in ["scan", "scan /Users/me/code"] {
             std.sys.Env.Test.set("NO_COLOR", "")
             std.sys.Stdio.Capture.set_tty(true)
             assert say(command, "")?.1.contains("\u{1b}[") && !say("$command --json", "")?.1.contains("\u{1b}")
@@ -363,5 +355,14 @@ test "a change made while ichor waits for the answer stops the clean" {
             assert status == 1 && out.contains("app/node_modules/react/new.js is new") && out.contains("  nothing was moved.\n")
         }
         assert std.sys.Fs.exists("$APP/react/new.js")?
+    }
+}
+
+test "commands that needed a project, and a bare folder, are gone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        set_up()?
+        for old in ["show app /Users/me/code", "plan app /Users/me/code", "plan app /Users/me/code --json", "/Users/me/code", "/Users/me/code --json", "code", "."] {
+            assert say(old, "")? == (2, "that isn't something ichor understands. try: ichor --help\n")
+        }
     }
 }
