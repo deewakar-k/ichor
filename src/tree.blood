@@ -20,6 +20,9 @@ pub struct Contents {
 /// What a walk measured. `bytes` is the whole answer only when `unmeasured` is empty.
 pub struct TreeSize {
     pub bytes: u64,
+    /// Bytes of files that also have a name outside this folder. Taking the folder away wouldn't free
+    /// them, so `bytes` leaves them out.
+    pub shared: u64,
     /// Files and folders that could not be measured, in path order. `bytes` leaves them out.
     pub unmeasured: Vec<Unmeasured>,
     /// The newest change to anything that was measured.
@@ -38,33 +41,36 @@ priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
 pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let root = without_trailing_slashes(dir)
     let top = real_folder(root)?
-    let size = TreeSize { bytes: 0, unmeasured: [], changed: top.changed, contents: Contents {}, marked: [] }
+    let size = TreeSize { bytes: 0, shared: 0, unmeasured: [], changed: top.changed, contents: Contents {}, marked: [] }
     let pending: Vec<str> = []
-    add_entries(root, top, mut size, mut pending)
+    let names = Names { found: Map.new() }
+    add_entries(root, top, mut size, mut pending, mut names)
     loop {
         let folder = pending.pop() ?? break
         try {
             let inside = real_folder(folder)?
-            if inside.dev != top.dev { size.skip(folder, OTHER_DRIVE) } else { add_entries(folder, inside, mut size, mut pending) }
+            if inside.dev != top.dev { size.skip(folder, OTHER_DRIVE) } else { add_entries(folder, inside, mut size, mut pending, mut names) }
         } catch {
             std.sys.IoError { kind, .. } => size.skip(folder, in_words(kind)),
             NotDirectory { kind } => size.skip(folder, "changed into a $kind during the scan"),
         }
     }
+    settle_names(names, mut size.bytes, mut size.shared)
     std.sort.sort_by_key(mut size.unmeasured) { item => item.path.clone() }
     size
 }
 
 /// Adds the files in `inside` to `size` and queues its folders in `pending`.
-priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending: Vec<str>) needs { std.sys.Fs } {
+priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending: Vec<str>, mut names: Names) needs { std.sys.Fs } {
     size.changed = later(size.changed, inside.changed)
+    if inside.odd { size.skip(folder, ODD_NAME) }
     for entry in inside.entries {
         let path = std.path.join(folder, entry.name)
         if is_marked(entry.name) { size.marked.push(path.clone()) }
         match entry.kind {
             .File => try {
                 let file = regular_file(path)?
-                size.bytes += file.len
+                if file.nlink > 1 { add_name(mut names, file.dev, file.inode, file.nlink, file.len) } else { size.bytes += file.len }
                 size.contents.files += 1
                 size.changed = later(size.changed, file.modified)
             } catch {
@@ -82,3 +88,19 @@ priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending
 }
 
 priv fn later(a: std.time.Timestamp, b: std.time.Timestamp) -> std.time.Timestamp { if a.ns >= b.ns { a } else { b } }
+
+/// Files with more than one name, and how many of those names were seen.
+priv struct Names { found: Map<str, Named> }
+@derive(Copy)
+priv struct Named { seen: u64, all: u64, len: u64 }
+
+priv fn add_name(mut names: Names, dev: u64, inode: u64, all: u64, len: u64) {
+    let id = "$dev $inode"
+    let before = names.found.get(id) ?? Named { seen: 0, all, len }
+    names.found.insert(id, Named { seen: before.seen + 1, all, len })
+}
+
+/// Counts each such file once in `bytes`, or in `shared` when it has a name somewhere else as well.
+priv fn settle_names(names: Names, mut bytes: u64, mut shared: u64) {
+    for (_, file) in names.found.entries() { if file.seen >= file.all { bytes += file.len } else { shared += file.len } }
+}

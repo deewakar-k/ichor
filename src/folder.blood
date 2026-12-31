@@ -20,7 +20,12 @@ priv struct Folder {
     changed: std.time.Timestamp,
     /// The number macOS gives the drive it is on.
     dev: u64,
+    /// Whether something in it has a name that isn't text, and is missing from `entries`.
+    odd: bool,
 }
+
+/// Why a folder with such a name is never called complete.
+const ODD_NAME: str = "holds a name that isn't text"
 
 /// Why a folder on another drive isn't looked into: it may be slow, or somebody else's.
 const OTHER_DRIVE: str = "on another drive, so ichor didn't go in"
@@ -29,7 +34,8 @@ const OTHER_DRIVE: str = "on another drive, so ichor didn't go in"
 priv fn real_folder(dir: str) -> Folder needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let folder = std.sys.Fs.stat(dir)?
     if folder.kind != .Dir { fail NotDirectory { kind: folder.kind } }
-    Folder { entries: std.sys.Fs.list(dir)?, changed: folder.modified, dev: folder.dev }
+    let found = std.sys.Fs.list_lossless(dir)?
+    Folder { entries: found.entries, changed: folder.modified, dev: folder.dev, odd: !found.invalid.is_empty() }
 }
 
 /// The total logical size of the regular files directly inside `dir`. Nested folders and links

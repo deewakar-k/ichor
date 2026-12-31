@@ -134,6 +134,7 @@ priv fn put_in_order(mut scan: ProjectScan) {
 /// inside those two, so a package in there can never be listed as a project of its own.
 priv fn search_entries(root: str, folder: str, inside: Folder, mut scan: ProjectScan, mut pending: Vec<str>) needs { std.sys.Fs } {
     let newest: Option<std.time.Timestamp> = .Some(inside.changed)
+    if inside.odd { skip(mut scan, folder, ODD_NAME) }
     let dependencies: Option<Dependencies> = .None
     let build: Option<NextBuild> = .None
     for entry in inside.entries {

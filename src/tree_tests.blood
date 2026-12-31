@@ -70,10 +70,10 @@ test "a link or a missing path is refused as the root of a walk" {
 /// Reports `/scan/swapped` as a folder although it is a link, as a listing would if someone
 /// replaced the folder just after it was read.
 priv layer SwappedAfterListing: std.sys.Fs needs { std.sys.Fs } {
-    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
-        if dir == "/scan" { return [std.sys.DirEntry { name: "swapped", kind: .Dir }] }
-        if dir == "/scan/swapped" { return [std.sys.DirEntry { name: "sentinel.txt", kind: .File }] }
-        std.sys.Fs.list(dir)?
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } {
+        if dir == "/scan" { return std.os.DirListing { entries: [std.sys.DirEntry { name: "swapped", kind: .Dir }], invalid: [] } }
+        if dir == "/scan/swapped" { return std.os.DirListing { entries: [std.sys.DirEntry { name: "sentinel.txt", kind: .File }], invalid: [] } }
+        std.sys.Fs.list_lossless(dir)?
     }
     ..
 }
@@ -149,5 +149,46 @@ test "unread items come back in path order, each with its reason" {
         for name in ["b", "a", "c"] { std.sys.Fs.remove("$scan/$name")? }
 
         assert std.text.join(seen, ", ") == "a: permission denied, b: permission denied, c: permission denied"
+    }
+}
+
+test "a file with two names counts once, and only when both are inside" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-tree")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let scan = work.join("scan")?
+        make_scan(scan)?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$scan/nested/big.txt"), std.path.OsPath.from_str("$scan/nested/deep/again.txt"))?
+        assert tree_outcome(scan) == "measured 115" && tree_size(scan)?.contents.files == 5 && tree_size(scan)?.shared == 0
+        // With a third name outside, taking this folder away frees nothing of that file.
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$scan/nested/big.txt"), std.path.OsPath.from_str(work.join("outside.txt")?))?
+        assert tree_outcome(scan) == "measured 15" && tree_size(scan)?.shared == 100
+    }
+}
+
+/// Says that the folder `odd` also holds a name that isn't text.
+priv layer OddNames: std.sys.Fs needs { std.sys.Fs } {
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } {
+        let found = std.sys.Fs.list_lossless(dir)?
+        if dir.ends_with("/odd") { found.invalid.push([255u8]) }
+        found
+    }
+    ..
+}
+
+test "a name that isn't text makes the folder incomplete, never silently smaller" {
+    provide { std.sys.MemFs } {
+        make_named("a")?
+        make_named("b")?
+        std.sys.Fs.make_dir_all("${modules_of("a")}/react/odd")?
+        std.sys.Fs.make_dir_all("/Users/me/code/odd")?
+        provide { OddNames } {
+            assert tree_outcome(modules_of("a")) == "incomplete 2, without ${modules_of("a")}/react/odd"
+            let r = report_on("/Users/me/code")?
+            r.judge(today(), "/Users/me")
+            assert picture("${modules_of("a")}/react") is .None && picture(modules_of("b")) is .Some(_)
+            assert !r.complete && [i.path.clone() for i in r.issues] == ["a/node_modules/react/odd", "odd"] && r.issues[1].reason == "holds a name that isn't text"
+            assert r.items.len() == 2 && [i.owner.clone() for i in r.items if i.left_alone is .None] == ["b"]
+        }
     }
 }

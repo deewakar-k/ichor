@@ -265,3 +265,18 @@ test "only the exact date ichor's own move gave a folder is ignored" {
         }
     }
 }
+
+test "a folder with files of two names freezes, and a name added outside takes it out" {
+    provide { std.sys.Host } {
+        let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let home = std.sys.Fs.resolve(work.path())?
+        make_ready("$home/code")?
+        let file = "$home/code/app/node_modules/react/lib/index.js"
+        std.sys.Fs.link_os(std.path.OsPath.from_str(file), std.path.OsPath.from_str("$home/code/app/node_modules/react/lib/same.js"))?
+        let .Some(frozen) = freeze_one("$home/code", "app", long_after(), home)? else { assert false; return }
+        assert frozen.item.bytes == 10 && what_changed(frozen, long_after(), home, []) is .None
+        std.sys.Fs.link_os(std.path.OsPath.from_str(file), std.path.OsPath.from_str("$home/kept.js"))?
+        assert what_changed(frozen, long_after(), home, []) is .Some(_)
+    }
+}

@@ -135,7 +135,7 @@ priv fn look_up(planned: PlannedItem, root: str, now: std.time.Timestamp, home: 
 /// A checksum over everything in `seen`.
 priv fn fingerprint(seen: Vec<Seen>) -> str {
     let text = ""
-    for s in seen { text.push("${s.path}\u{0}${s.kind} ${s.dev} ${s.inode} ${s.len} ${s.modified} ${s.changed}\n") }
+    for s in seen { text.push("${s.path}\u{0}${s.kind} ${s.dev} ${s.inode} ${s.len} ${s.names} ${s.modified} ${s.changed}\n") }
     let hex = ""
     for byte in std.crypto.sha256(text) { std.text.push_hex_u64(mut hex, byte.to_u64(), 2) }
     hex

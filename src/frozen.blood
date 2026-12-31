@@ -10,6 +10,8 @@ priv struct Seen {
     dev: u64,
     inode: u64,
     len: u64,
+    /// How many names the file has, here or anywhere else.
+    names: u64,
     modified: i64,
     changed: i64,
 }
@@ -52,11 +54,13 @@ priv fn freeze_item(report: Report, item: ReportItem) -> Option<FrozenItem> need
 /// Whether the picture holds as much as was measured.
 priv fn as_measured(item: ReportItem, seen: Vec<Seen>) -> bool {
     let bytes: u64 = 0
+    let shared: u64 = 0
+    let names = Names { found: Map.new() }
     let found = Contents {}
     for s in seen {
         match s.kind {
             .File => {
-                bytes += s.len
+                if s.names > 1 { add_name(mut names, s.dev, s.inode, s.names, s.len) } else { bytes += s.len }
                 found.files += 1
             },
             .Dir => found.folders += 1,
@@ -64,6 +68,7 @@ priv fn as_measured(item: ReportItem, seen: Vec<Seen>) -> bool {
             .Other => found.others += 1,
         }
     }
+    settle_names(names, mut bytes, mut shared)
     // The picture starts with the folder itself, which the report doesn't count.
     found.folders > 0 && bytes == item.bytes && found == Contents { folders: item.contents.folders + 1, ..item.contents }
 }
@@ -111,9 +116,11 @@ priv fn picture(target: str) -> Option<Vec<Seen>> needs { std.sys.Fs } {
         let path = pending.pop() ?? break
         let st = (try std.sys.Fs.stat(path)).ok()?
         if st.kind == .Dir {
-            for entry in (try std.sys.Fs.list(path)).ok()? { pending.push(std.path.join(path, entry.name)) }
+            let inside = (try std.sys.Fs.list_lossless(path)).ok()?
+            if !inside.invalid.is_empty() { return .None }
+            for entry in inside.entries { pending.push(std.path.join(path, entry.name)) }
         }
-        seen.push(Seen { path, kind: st.kind, dev: st.dev, inode: st.inode, len: st.len, modified: st.modified.ns, changed: st.changed.ns })
+        seen.push(Seen { path, kind: st.kind, dev: st.dev, inode: st.inode, len: st.len, names: if st.kind == .File { st.nlink } else { 0 }, modified: st.modified.ns, changed: st.changed.ns })
     }
     std.sort.sort_by_key(mut seen) { s => s.path.clone() }
     .Some(seen)

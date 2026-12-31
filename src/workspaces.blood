@@ -6,18 +6,78 @@ priv fn find_workspace_proof(project: str, within: str) -> Proof needs { std.sys
     let above = std.path.parent(project) ?? ""
     while above.len() >= within.len() && above != "" {
         if kind_beside(above, "package.json")? is .Some(_) {
-            if workspace_patterns(read_manifest(above)?)? is .Some(patterns) {
+            let for_pnpm = pnpm_patterns(above)?
+            let found = if for_pnpm is .Some(_) { for_pnpm.clone() } else { workspace_patterns(read_manifest(above)?)? }
+            if found is .Some(patterns) {
                 if !lists(patterns, std.path.relative(above, project)) {
                     fail Doubt { reason: "the workspace above doesn't list this project" }
                 }
                 let lockfiles = lockfiles_in(above)?
-                if lockfiles.is_empty() { break }
+                // Only pnpm reads its own file, so only its lockfile proves anything there.
+                if lockfiles.is_empty() || (for_pnpm is .Some(_) && !lockfiles.contains("pnpm-lock.yaml")) { break }
                 return Proof { lockfiles, folder: above.clone() }
             }
         }
         above = std.path.parent(above) ?? ""
     }
     fail Doubt { reason: "no lockfile beside it" }
+}
+
+const UNCLEAR_LIST: str = "the workspace list above can't be understood"
+
+/// The `packages` list in the `pnpm-workspace.yaml` of `folder`, or `None` when there is no such file or no
+/// such list. Reads only the plain way of writing one, a line for each: anything else is doubt.
+priv fn pnpm_patterns(folder: str) -> Option<Vec<str>> needs { std.sys.Fs } fails { Doubt } {
+    match kind_beside(folder, "pnpm-workspace.yaml")? {
+        .None => return .None,
+        .Some(.File) => {},
+        .Some(_) => fail Doubt { reason: UNCLEAR_LIST },
+    }
+    let text = try { std.sys.Fs.read_regular_bounded_nofollow(std.path.join(folder, "pnpm-workspace.yaml"), MANIFEST_MAX_BYTES)?.to_str()? } catch {
+        std.sys.IoError { .. } | std.Malformed { .. } => fail Doubt { reason: UNCLEAR_LIST },
+    }
+    let patterns: Option<Vec<str>> = .None
+    let inside = false
+    for raw in text.replace("\r", "").split("\n") {
+        let line = raw.trim()
+        if line == "" || line.starts_with("#") { continue }
+        if raw.contains("\t") { fail Doubt { reason: UNCLEAR_LIST } }
+        if raw.starts_with("packages:") {
+            let rest = raw[9..raw.len()].trim()
+            if (rest != "" && !rest.starts_with("#")) || patterns is .Some(_) { fail Doubt { reason: UNCLEAR_LIST } }
+            patterns = .Some([])
+            inside = true
+        } else if !raw.starts_with(" ") && !raw.starts_with("-") {
+            inside = false
+        } else if inside {
+            if !line.starts_with("- ") { fail Doubt { reason: UNCLEAR_LIST } }
+            let one = yaml_text(line[2..line.len()].trim())?
+            if patterns is .Some(list) {
+                let longer = list.clone()
+                longer.push(one)
+                patterns = .Some(longer)
+            }
+        }
+    }
+    patterns
+}
+
+/// One plain or quoted piece of text in YAML, with nothing after it but a comment.
+priv fn yaml_text(value: str) -> str fails { Doubt } {
+    for quote in ["'", "\""] {
+        if !value.starts_with(quote) { continue }
+        let rest = value[1..value.len()].clone()
+        let end = rest.find(quote) ?? fail Doubt { reason: UNCLEAR_LIST }
+        let after = rest[end + 1..rest.len()].trim()
+        let inner = rest[0..end].clone()
+        if (after != "" && !after.starts_with("#")) || inner.contains("\\") { fail Doubt { reason: UNCLEAR_LIST } }
+        return inner
+    }
+    let plain = value.split(" #")[0].trim().clone()
+    // Signs that mean something else in YAML when they come first, or that start a new list or table.
+    if plain == "" || plain.contains(": ") || plain.ends_with(":") { fail Doubt { reason: UNCLEAR_LIST } }
+    for sign in ["*", "&", "!", "[", "{", "|", ">", "%", "@", "`", "?", "-"] { if plain.starts_with(sign) { fail Doubt { reason: UNCLEAR_LIST } } }
+    plain
 }
 
 /// The `workspaces` list of a manifest, or `None` when it has none and so is not a workspace.
@@ -30,23 +90,52 @@ priv fn workspace_patterns(manifest: std.bytes.Bytes) -> Option<Vec<str>> fails 
         while list.next_elem()? is .Some(item) { patterns.push(item.as_str()?) }
         .Some(patterns)
     } catch {
-        std.json.Bad { .. } => fail Doubt { reason: "the workspace list above can't be understood" },
+        std.json.Bad { .. } => fail Doubt { reason: UNCLEAR_LIST },
     }
 }
 
-/// Whether `patterns` clearly include `path`. A `!` pattern takes folders back out, and we don't
-/// work out which, so a list containing one includes nothing.
+/// Whether `patterns` clearly include `path`. A `!` pattern always wins, wherever it stands in the list.
 priv fn lists(patterns: Vec<str>, path: str) -> bool {
-    for pattern in patterns { if pattern.starts_with("!") { return false } }
-    for pattern in patterns { if matches(pattern, path) { return true } }
-    false
+    let included = false
+    for pattern in patterns {
+        // `{a,b}`, `?` and `[ab]` have meanings of their own, which this doesn't work out.
+        for sign in ["{", "}", "?", "[", "]", "(", ")", "\\"] { if pattern.contains(sign) { return false } }
+        let excludes = pattern.starts_with("!")
+        let wanted = if excludes { pattern[1..pattern.len()].clone() } else { pattern.clone() }
+        if matches(wanted, path) {
+            if excludes { return false }
+            included = true
+        }
+    }
+    included
 }
 
-/// `*` stands for exactly one folder. Every other part must be the same, letter for letter.
+/// `**` stands for any number of folders, even none, and `*` for any part of one name.
 priv fn matches(pattern: str, path: str) -> bool {
     let want = [part.clone() for part in pattern.split("/") if part != "" && part != "."]
-    let have = path.split("/")
-    if want.len() != have.len() { return false }
-    for i in 0..want.len() { if want[i] != "*" && want[i] != have[i] { return false } }
+    fits(want, 0, path.split("/"), 0)
+}
+
+priv fn fits(want: Vec<str>, w: u64, have: Vec<str>, h: u64) -> bool {
+    if w == want.len() { return h == have.len() }
+    if want[w] == "**" {
+        for skip in h..have.len() + 1 { if fits(want, w + 1, have, skip) { return true } }
+        return false
+    }
+    h < have.len() && name_fits(want[w], have[h]) && fits(want, w + 1, have, h + 1)
+}
+
+/// Whether `name` starts and ends like `pattern`, with the pieces between its stars in order.
+priv fn name_fits(pattern: str, name: str) -> bool {
+    let pieces = pattern.split("*")
+    if pieces.len() == 1 { return pattern == name }
+    let first = pieces[0]
+    let last = pieces[pieces.len() - 1]
+    if name.len() < first.len() + last.len() || !name.starts_with(first) || !name.ends_with(last) { return false }
+    let middle = name[first.len()..name.len() - last.len()].clone()
+    for i in 1..pieces.len() - 1 {
+        let at = middle.find(pieces[i]) ?? return false
+        middle = middle[at + pieces[i].len()..middle.len()].clone()
+    }
     true
 }
