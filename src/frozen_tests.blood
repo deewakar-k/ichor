@@ -183,16 +183,20 @@ test "ichor's own moves don't make the next project look used, and somebody else
             make_ready("$home/code/app/packages")?
             std.sys.write_text("$home/code/app/node_modules/react/big.js", "makes the outer one larger, so it goes first")?
             std.sys.write_text("$home/code/app/packages/app/node_modules/react/bigger.js", "makes the inner one larger still, so that it is the one that goes first")?
+            // The outer one also has a build, so one project gives up two folders.
+            std.sys.write_text("$home/code/app/package.json", USES_NEXT)?
+            std.sys.Fs.make_dir_all("$home/code/app/.next")?
+            std.sys.write_text("$home/code/app/.next/build-manifest.json", "")?
             make_old("$home/code")?
             let now = std.sys.Clock.wall()
             let report = report_on_home(home, false)?
             report.judge(now, home)
             let batch = report.freeze()
-            assert batch.len() == 2 && batch[0].item.owner == "code/app/packages/app"
+            assert batch.len() == 3 && batch[0].item.owner == "code/app/packages/app"
             if meddle { std.sys.write_text("$home/code/app/packages/notes.txt", "x")? }
             let r = carry_out(batch, now, home)
             assert told(r.lines[0]).starts_with("moved to ")
-            if meddle { assert told(r.lines[1]) == "skipped: in use" } else { assert r.complete }
+            if meddle { assert told(r.lines[1]) == "skipped: in use" && told(r.lines[2]) == "skipped: in use" } else { assert r.complete }
         }
     }
 }

@@ -24,3 +24,26 @@ priv fn uses_next(manifest: std.bytes.Bytes) -> bool {
     }
     false
 }
+
+/// Everything Next.js 14 and 16 were seen to leave directly in `.next`: plain, webpack, export and
+/// standalone builds, and the dev server.
+const NEXT_FILES: [str; 20] = [
+    "BUILD_ID", "app-build-manifest.json", "app-path-routes-manifest.json", "build-manifest.json", "export-detail.json", "export-marker.json",
+    "fallback-build-manifest.json", "images-manifest.json", "next-minimal-server.js.nft.json", "next-server.js.nft.json", "package.json",
+    "prerender-manifest.js", "prerender-manifest.json", "react-loadable-manifest.json", "required-server-files.js", "required-server-files.json",
+    "routes-manifest.json", "trace", "trace-build", "turbopack",
+]
+const NEXT_FOLDERS: [str; 7] = ["cache", "dev", "diagnostics", "server", "standalone", "static", "types"]
+
+/// Everything in the `.next` at `folder` that may be the person's own. `marked` are the suspicious names
+/// already seen while measuring it. A standalone build holds a copy of the project's `.env`, which counts.
+priv fn build_strays(folder: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
+    for entry in real_folder(folder)?.entries {
+        let made = (entry.kind == .File && NEXT_FILES.to_vec().contains(entry.name)) || (entry.kind == .Dir && NEXT_FOLDERS.to_vec().contains(entry.name))
+        if !made && entry.name != ".DS_Store" && !is_marked(entry.name) { strays.push(Stray { path: std.path.join(folder, entry.name), reason: "not made by next.js" }) }
+    }
+    add_saved_in_git(folder, mut strays)
+    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
+    strays
+}

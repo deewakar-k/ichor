@@ -1,0 +1,72 @@
+/// Cleaning old Next.js builds. The names were copied from real builds by Next.js 14.2 and 16.5: plain,
+/// webpack, export and standalone.
+namespace ichor.cli
+
+const BUILD: str = "/Users/me/code/app/.next"
+const REAL_FILES: [str; 19] = [
+    "BUILD_ID", "app-build-manifest.json", "app-path-routes-manifest.json", "build-manifest.json", "export-detail.json", "export-marker.json",
+    "fallback-build-manifest.json", "images-manifest.json", "next-minimal-server.js.nft.json", "next-server.js.nft.json", "package.json",
+    "prerender-manifest.js", "prerender-manifest.json", "react-loadable-manifest.json", "required-server-files.js", "required-server-files.json",
+    "routes-manifest.json", "trace", "trace-build",
+]
+const REAL_FOLDERS: [str; 7] = ["cache", "dev", "diagnostics", "server", "standalone", "static", "types"]
+
+/// A Next.js project with everything a build has ever been seen to leave, one byte in each file.
+priv fn add_next_app() needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    set_up()?
+    std.sys.write_text("/Users/me/code/app/package.json", "{\"dependencies\":{\"next\":\"16\"}}")?
+    for file in REAL_FILES { put("$BUILD/$file", "x")? }
+    put("$BUILD/turbopack", "x")?
+    for folder in REAL_FOLDERS { put("$BUILD/$folder/deep/anything-at-all.txt", "x")? }
+}
+
+priv fn the_build() -> ichor.ReportItem needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
+    for i in scanned()?.items { if i.kind == "next_output" { return i.clone() } }
+    fail std.sys.io(.NotFound, BUILD)
+}
+
+test "an old build is cleaned together with its packages, and both come back" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_next_app()?
+        let item = the_build()?
+        assert item.bytes == 27 && item.contents_checked && item.strays.is_empty() && item.left_alone is .None
+        assert say("clean --verbose", "n\n")?.1.contains("  ~/code/app/.next                  400 days ago  get it back: build or run the app again\n")
+        assert say("clean", "y\n")? == (0, "31 bytes can be cleaned\n\n  27 bytes  old next.js builds\n   4 bytes  old project packages\n\nmove to the trash? [y/N] \n31 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
+        assert !std.sys.Fs.exists(BUILD)? && !std.sys.Fs.exists(APP)? && std.sys.Fs.exists("/Users/me/code/app/package.json")?
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$BUILD/server/deep/anything-at-all.txt")? && std.sys.Fs.exists("$APP/react")?
+    }
+}
+
+test "anything next.js didn't make keeps the build where it is" {
+    let cases: Vec<(str, str)> = [
+        ("notes.txt", "not made by next.js"), ("photos/a.jpg", "not made by next.js"), ("server", "not made by next.js"), ("trace/x", "not made by next.js"),
+        ("standalone/.env", "may hold secrets"), ("server/.env.local", "may hold secrets"), ("cache/mine/.git/HEAD", "a git repository"),
+    ]
+    for (extra, why) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            add_next_app()?
+            // Names count only for the right kind: a file called server isn't Next.js's.
+            if extra == "server" { std.sys.Fs.remove_tree("$BUILD/server")? }
+            if extra == "trace/x" { std.sys.Fs.remove("$BUILD/trace")? }
+            put("$BUILD/$extra", "x")?
+            let item = the_build()?
+            assert item.left_alone == .Some("1 thing inside may be yours") && item.strays[0].reason == why
+            assert "code/app/.next/$extra".starts_with(item.strays[0].path)
+            let _ = say("clean", "y\n")?
+            assert std.sys.Fs.exists("$BUILD/$extra")? && !std.sys.Fs.exists(APP)?
+        }
+    }
+}
+
+test "a build in use, or in a place ichor may not touch, stays" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_next_app()?
+        std.sys.Clock.Test.advance(std.time.seconds(29 * 86400))
+        assert the_build()?.left_alone == .Some("in use")
+        std.sys.Clock.Test.advance(std.time.seconds(86400))
+        assert the_build()?.left_alone is .None
+        std.sys.Fs.make_dir_all("/Users/me/code/.tool")?
+        std.sys.Fs.rename("/Users/me/code/app", "/Users/me/code/.tool/app")?
+        assert the_build()?.left_alone == .Some("it's in a hidden folder, which usually belongs to a tool")
+    }
+}

@@ -5,9 +5,10 @@ namespace ichor
 priv fn make_build(name: str, manifest: str, marker: str, bytes: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
     let app = "/code/$name"
     std.sys.Fs.make_dir_all("$app/.next/dev")?
+    std.sys.Fs.make_dir_all("$app/.next/static")?
     std.sys.write_text("$app/package.json", manifest)?
     if marker != "" { std.sys.write_text("$app/.next/$marker", "")? }
-    std.sys.Fs.write("$app/.next/page.js", Vec.filled(bytes, 120))?
+    std.sys.Fs.write("$app/.next/static/page.js", Vec.filled(bytes, 120))?
 }
 
 const USES_NEXT: str = "{\"dependencies\":{\"next\":\"16.0.0\"}}"
@@ -28,9 +29,9 @@ test "a project shows its dependencies and its build output, and ranks by both" 
         assert r.measured_bytes == 1_200
         let build = r.items[1].clone()
         assert std.text.join(build.evidence, " ") == "shop/package.json shop/.next/build-manifest.json"
-        // Nobody has looked for the person's own files in there yet.
-        assert !build.contents_checked && build.restore_command == ""
-        assert r.summary(plain()) == "1.2 KB can be cleaned\n\n  800 bytes  old project packages\n  400 bytes  next.js output\n"
+        // Each project names its own build command, so ichor doesn't guess one.
+        assert build.contents_checked && build.strays.is_empty() && build.restore_command == ""
+        assert r.summary(plain()) == "1.2 KB can be cleaned\n\n  800 bytes  old project packages\n  400 bytes  old next.js builds\n"
     }
 }
 
@@ -89,7 +90,7 @@ test "projects copied into build output aren't listed on their own" {
 test "build output that can't be read in full is incomplete, and a fresh build makes the project recent" {
     provide { std.sys.MemFs } {
         make_build("app", USES_NEXT, "build-manifest.json", 40)?
-        touch("/code/app/.next/page.js", 9)?
+        touch("/code/app/.next/static/page.js", 9)?
         assert change_date("app") == "1970-01-10T00:00:00Z"
         std.sys.Fs.make_dir_all("/code/app/.next/locked")?
         provide { LockedInReport } {
@@ -99,21 +100,13 @@ test "build output that can't be read in full is incomplete, and a fresh build m
     }
 }
 
-test "clean still moves only the dependencies" {
-    provide { std.sys.MemFs, PretendTrash } {
-        make_named("a")?
-        std.sys.Fs.make_dir_all("/Users/me/code/a/.next")?
-        std.sys.write_text("/Users/me/code/a/package.json", USES_NEXT)?
-        std.sys.write_text("/Users/me/code/a/.next/build-manifest.json", "{}")?
-        let r = report_on("/Users/me/code")?
-        r.judge(today(), "/Users/me")
-        let batch = r.freeze()
-        assert r.items.len() == 2 && batch.len() == 1 && batch[0].item.path == "a/node_modules"
-        assert carry_out(batch, today(), "/Users/me").complete
-        assert std.sys.Fs.exists("/Users/me/code/a/.next/build-manifest.json")? && !std.sys.Fs.exists("/Users/me/code/a/node_modules")?
-        // With only build output left, there is nothing clean may take.
-        let rest = report_on("/Users/me/code")?
-        rest.judge(today(), "/Users/me")
-        assert rest.items.len() == 1 && rest.freeze().is_empty()
+test "a build saved in git is somebody's, and stays" {
+    for (project, listed) in [("/code/app", "app/.next/static/page.js"), ("/code/app", "app/.next"), ("/code/caf\u{e9}", "cafe\u{301}/.next/BUILD_ID")] {
+        provide { std.sys.MemFs } {
+            make_build(std.path.file_name(project) ?? "", USES_NEXT, "build-manifest.json", 40)?
+            add_repository("/code", index_of([listed.clone()]))?
+            let r = report_on("/code")?
+            assert r.items.len() == 1 && r.items[0].strays.len() == 1 && r.items[0].strays[0].reason == "saved in git"
+        }
     }
 }

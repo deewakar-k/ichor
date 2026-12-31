@@ -26,7 +26,10 @@ test "each doubt alone is enough to leave something alone" {
     assert judged("/Users/me", { i => i.last_changed = .Some("2026-12-29T12:00:00Z") }) == .Some("in use")
     assert judged("/Users/me", { i => i.last_changed = .Some("2031-01-01T00:00:00Z") }) == .Some("in use")
     assert judged("/Users/me", { i => i.last_changed = .None }) == .Some("can't tell if it's in use")
-    assert judged("/Users/me", { i => i.kind = "next_output" }) == .Some("only shown for now")
+    assert judged("/Users/me", { i =>
+        i.kind = "next_output"
+        i.path = "old/.next"
+    }) is .None
     assert judged("/Users/me", { i => i.kind = "something new" }) == .Some("only shown for now")
     assert judged("/Users/me", { i => i.path = ".tool/node_modules" }) == .Some("it's in a hidden folder, which usually belongs to a tool")
     assert judged("/Users/you", { _i => }) == .Some("it's outside your home folder")

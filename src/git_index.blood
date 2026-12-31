@@ -1,4 +1,4 @@
-/// Finds which files in a dependency folder are saved in git. Reads git's own list of files, the
+/// Finds which files in a generated folder are saved in git. Reads git's own list of files, the
 /// index, and never runs git: a project's settings can make git start other programs.
 namespace ichor
 
@@ -55,15 +55,16 @@ priv fn saved_below(git: str, folder: str) -> Vec<str> needs { std.sys.Fs } fail
     let saved: Vec<str> = []
     // The Mac's disk ignores capitals, so git's spelling may differ from the disk's.
     let inside = "${std.text.ascii_lower_str(folder)}/"
+    let own_name = std.path.file_name(std.text.ascii_lower_str(folder)) ?? ""
     for name in names {
         let low = std.text.ascii_lower_str(name)
         if low.starts_with(inside) && low.len() > inside.len() {
             saved.push(name[inside.len()..name.len()].clone())
         } else if inside.starts_with("$low/") || (low.ends_with("/") && inside.starts_with(low)) {
             saved.push(".")
-        } else if !is_ascii(inside) && !is_ascii(low) && "/$low".contains("/node_modules/") {
+        } else if !is_ascii(inside) && !is_ascii(low) && "/$low".contains("/$own_name/") {
             // Accents can be stored in two ways that look the same. Without comparing both, any
-            // saved `node_modules` file under an accented name might be this folder's.
+            // saved file in a folder of this name, under an accented one, might be this folder's.
             saved.push(name.clone())
         }
     }

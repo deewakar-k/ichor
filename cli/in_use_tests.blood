@@ -43,7 +43,7 @@ test "when ichor can't tell the age, the project is left alone" {
     }
 }
 
-test "a real scan leaves your own files, build output and unread folders alone" {
+test "a real scan leaves your own files and unread folders alone" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
         set_up()?
         std.sys.write_text("$APP/photo.jpg", "x")?
@@ -57,10 +57,10 @@ test "a real scan leaves your own files, build output and unread folders alone" 
         provide { Locked } { provide { PretendTrash } {
             let text = say("scan --verbose", "")?.1
             assert text.contains("  ~/code/app/node_modules           400 days ago  1 thing inside may be yours\n")
-            assert text.contains("  ~/code/clients/chat/.next  400 days ago  only shown for now\n")
+            assert text.contains("  ~/code/clients/chat/.next  400 days ago\n")
             assert text.contains("  ~/code/clients/chat/node_modules  400 days ago\n")
             assert text.contains("  ~/code/old/node_modules           unknown  couldn't be fully read\n")
-            assert say("scan", "")?.1.starts_with("2 bytes can be cleaned\n")
+            assert say("scan", "")?.1.starts_with("4 bytes can be cleaned\n")
         } }
     }
 }

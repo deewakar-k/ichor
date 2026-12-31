@@ -120,7 +120,11 @@ priv fn kind_name(kind: str) -> str {
 }
 
 /// The same for a list that only holds what clean would take.
-priv fn short_name(kind: str) -> str { if kind == DEPENDENCIES { "old project packages" } else { kind_name(kind) } }
+priv fn short_name(kind: str) -> str {
+    if kind == DEPENDENCIES { return "old project packages" }
+    if kind == NEXT_OUTPUT { return "old next.js builds" }
+    kind_name(kind)
+}
 
 /// One line for each of `items`: size, path and how long ago it was used. With `costs`, each also says
 /// how to get it back.

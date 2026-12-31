@@ -36,5 +36,6 @@ pub const QUESTION: str = "move to the trash? [y/N] "
 /// How to get `item` back, for the end of its line.
 priv fn way_back(item: ReportItem) -> str {
     if item.kind == PACKAGE_CACHE { return "get it back: ${std.text.escape_term_hazards(item.owner)} fills it again" }
+    if item.kind == NEXT_OUTPUT { return "get it back: build or run the app again" }
     "get it back: ${if item.restore_command == "" { "unclear" } else { item.restore_command }}"
 }

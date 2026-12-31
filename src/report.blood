@@ -161,9 +161,8 @@ priv fn build_item(root: str, owner: Project, found: NextBuild) -> ReportItem {
         // Each project names its own build command, so ichor doesn't guess it.
         restore_command: "",
         restore_folder: std.path.relative(root, project),
-        strays: [],
-        // ichor only measures build output so far.
-        contents_checked: false,
+        strays: [Finding { path: std.path.relative(root, x.path), reason: x.reason.clone() } for x in found.strays],
+        contents_checked: found.size.unmeasured.is_empty(),
     }
 }
 

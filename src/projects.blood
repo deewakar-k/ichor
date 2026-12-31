@@ -26,6 +26,8 @@ pub struct NextBuild {
     pub size: TreeSize,
     /// The file that proves it, starting from the project.
     pub marker: str,
+    /// What was found inside that may be the person's own.
+    pub strays: Vec<Stray>,
 }
 
 /// Everything measured in `project`.
@@ -167,7 +169,9 @@ priv fn find_dependencies(root: str, modules: str, mut scan: ProjectScan) -> Opt
 priv fn find_build(project: str, folder: str, mut scan: ProjectScan) -> Option<NextBuild> needs { std.sys.Fs } {
     try {
         let marker = next_proof(project)?
-        .Some(NextBuild { size: scan.measure(folder)?, marker })
+        let size = scan.measure(folder)?
+        let strays = build_strays(folder, size.marked)?
+        .Some(NextBuild { size, marker, strays })
     } catch {
         Doubt { reason } => {
             scan.protected.push(ProtectedFolder { path: folder.clone(), reason: reason.clone() })
