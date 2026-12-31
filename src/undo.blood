@@ -126,5 +126,11 @@ pub fn undo_page(receipt: Receipt, s: Style, home: str) -> str {
     } else {
         out.push(if unsure(receipt) { UNSURE } else { "nothing put back\n" })
     }
+    for line in receipt.lines {
+        if line.outcome is .Failed { reason } && reason == NOT_ALLOWED {
+            out.push("\n${paint(s, .Dim, "run ichor undo in the app you cleaned from, or give this one full disk access")}\n")
+            break
+        }
+    }
     out
 }

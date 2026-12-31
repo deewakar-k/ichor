@@ -11,6 +11,10 @@ pub service Trash {
     fn take_back(landed: str, path: str) fails { TrashRefused }
 }
 
+/// The reason to give when macOS itself forbids a move. Only the app that put something in the Trash may
+/// take it out again, unless the person gave the other app Full Disk Access.
+pub const NOT_ALLOWED: str = "macos didn't allow it"
+
 /// The trash didn't take something, and why.
 pub struct TrashRefused { pub reason: str }
 

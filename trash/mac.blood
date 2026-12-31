@@ -96,7 +96,7 @@ priv fn apple_reason(code: i64) -> str {
 priv fn rename_reason(code: i32) -> str {
     if code == std.os.EEXIST || code == std.os.ENOTEMPTY { return "something is already there" }
     if code == std.os.ENOENT { return "it isn't in the trash any more" }
-    if code == std.os.EPERM || code == std.os.EACCES { return "macos didn't allow it" }
+    if code == std.os.EPERM || code == std.os.EACCES { return ichor.NOT_ALLOWED }
     if code == std.os.EXDEV { return "the trash is on another disk" }
     "macos refused: ${std.text.ascii_lower_str((std.os.Errno { code }).message())}"
 }
