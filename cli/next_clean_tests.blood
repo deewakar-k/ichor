@@ -20,13 +20,13 @@ priv fn add_next_app() needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdi
     for folder in REAL_FOLDERS { put("$BUILD/$folder/deep/anything-at-all.txt", "x")? }
 }
 
-priv fn the_build() -> ichor.ReportItem needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
+priv fn the_build() -> ichor.ReportItem needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad, std.sys.IoError } {
     for i in scanned()?.items { if i.kind == "next_output" { return i.clone() } }
     fail std.sys.io(.NotFound, BUILD)
 }
 
 test "an old build is cleaned together with its packages, and both come back" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_next_app()?
         let item = the_build()?
         assert item.bytes == 27 && item.contents_checked && item.strays.is_empty() && item.left_alone is .None
@@ -43,7 +43,7 @@ test "anything next.js didn't make keeps the build where it is" {
         ("standalone/.env", "may hold secrets"), ("server/.env.local", "may hold secrets"), ("cache/mine/.git/HEAD", "a git repository"),
     ]
     for (extra, why) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             add_next_app()?
             // Names count only for the right kind: a file called server isn't Next.js's.
             if extra == "server" { std.sys.Fs.remove_tree("$BUILD/server")? }
@@ -59,7 +59,7 @@ test "anything next.js didn't make keeps the build where it is" {
 }
 
 test "a build in use, or in a place ichor may not touch, stays" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_next_app()?
         std.sys.Clock.Test.advance(std.time.seconds(29 * 86400))
         assert the_build()?.left_alone == .Some("in use")

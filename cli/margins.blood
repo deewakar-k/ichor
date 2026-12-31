@@ -1,0 +1,38 @@
+/// Gives everything ichor prints on a terminal room to breathe: an empty line above, and a margin on the
+/// left. Output that goes to a file or another program stays as it is.
+namespace ichor.cli
+
+pub const MARGIN: str = "  "
+
+/// `text` with the margin in front of every line that has something in it.
+priv fn with_margin(text: str) -> str {
+    // Wiping a line that is being looked at: the margin has to go too.
+    if text.starts_with("\r") { return "\r$MARGIN${text[1..text.len()]}" }
+    let out = ""
+    let lines = text.split("\n")
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n") }
+        if lines[i] != "" { out.push("$MARGIN${lines[i]}") }
+    }
+    out
+}
+
+/// The same for bytes. Anything that isn't text goes out untouched rather than getting lost.
+priv fn framed(bytes: [u8]) -> Vec<u8> {
+    let text = (try bytes.to_str()).ok() ?? return bytes.to_vec()
+    std.bytes.of_str(with_margin(text))
+}
+
+priv layer Margins: std.sys.Stdio needs { std.sys.Stdio } {
+    fn write_out(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_out(framed(bytes))? }
+    fn eprintln(s: str) { std.sys.Stdio.eprintln(with_margin(s)) }
+    fn write_err_bytes(bytes: [u8]) fails { std.sys.IoError } { std.sys.Stdio.write_err_bytes(framed(bytes))? }
+    ..
+}
+
+/// Runs the command, with room around what it prints when a person is looking.
+pub fn start(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves, ichor.Trash } {
+    if args.contains("--json") || !std.sys.Stdio.is_tty(1) { return run(args) }
+    if (try std.sys.Stdio.write_out("\n")).ok() is .None { return 1 }
+    provide { Margins } { run(args) }
+}

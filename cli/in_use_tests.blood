@@ -2,7 +2,7 @@
 namespace ichor.cli
 
 /// The verbose line for `path`, `days` days after everything in `/Users/me/code` last changed.
-priv fn line_after(days: i64, path: str) -> str needs { std.sys.Clock, std.sys.Clock.TestControl, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed } {
+priv fn line_after(days: i64, path: str) -> str needs { std.sys.Clock, std.sys.Clock.TestControl, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed } {
     std.sys.Clock.Test.reset()
     std.sys.Clock.Test.advance(std.time.seconds(days * 86400))
     for line in say("scan --verbose", "")?.1.lines() { if line.contains(path) { return line.clone() } }
@@ -10,7 +10,7 @@ priv fn line_after(days: i64, path: str) -> str needs { std.sys.Clock, std.sys.C
 }
 
 test "a project used in the last 30 days is in use, and one day later it isn't" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         set_up()?
         assert line_after(0, "code/app/")? == "  2 bytes  ~/code/app/node_modules           under an hour ago  in use"
         assert line_after(29, "code/app/")? == "  2 bytes  ~/code/app/node_modules           29 days ago  in use"
@@ -19,7 +19,7 @@ test "a project used in the last 30 days is in use, and one day later it isn't" 
 }
 
 test "the short list leaves out what is in use, and JSON says why" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         std.sys.Clock.Test.advance(std.time.seconds(5 * 86400))
@@ -32,11 +32,11 @@ test "the short list leaves out what is in use, and JSON says why" {
 }
 
 test "when ichor can't tell the age, the project is left alone" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/app/src/locked")?
         std.sys.Clock.Test.advance(std.time.seconds(400 * 86400))
-        provide { Locked } { provide { PretendTrash } {
+        provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             assert say("scan --verbose", "")?.1.contains("  ~/code/app/node_modules           unknown  can't tell if it's in use\n")
             assert say("scan", "")?.1.starts_with("2 bytes can be cleaned\n")
         } }
@@ -44,7 +44,7 @@ test "when ichor can't tell the age, the project is left alone" {
 }
 
 test "a real scan leaves your own files and unread folders alone" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
         set_up()?
         std.sys.write_text("$APP/photo.jpg", "x")?
         std.sys.write_text("/Users/me/code/clients/chat/package.json", "{\"dependencies\":{\"next\":\"16\"}}")?
@@ -54,7 +54,7 @@ test "a real scan leaves your own files and unread folders alone" {
         std.sys.write_text("/Users/me/code/old/package.json", "{}")?
         std.sys.write_text("/Users/me/code/old/package-lock.json", "{\"packages\":{\"node_modules/react\":{}}}")?
         std.sys.Clock.Test.advance(std.time.seconds(400 * 86400))
-        provide { Locked } { provide { PretendTrash } {
+        provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             let text = say("scan --verbose", "")?.1
             assert text.contains("  ~/code/app/node_modules           400 days ago  1 thing inside may be yours\n")
             assert text.contains("  ~/code/clients/chat/.next  400 days ago\n")

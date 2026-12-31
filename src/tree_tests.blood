@@ -1,7 +1,7 @@
 /// `scan` is the walked folder. Anything beside it is an outside sentinel that must never count.
 namespace ichor
 
-priv fn tree_outcome(dir: str) -> str needs { std.sys.Fs } {
+priv fn tree_outcome(dir: str) -> str needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     try {
         let size = tree_size(dir)?
         if size.unmeasured.is_empty() {
@@ -25,7 +25,7 @@ priv fn make_scan(scan: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "adds regular files at every depth" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
         let scan = work.join("scan")?
@@ -36,7 +36,7 @@ test "adds regular files at every depth" {
 }
 
 test "links to an outside file, an outside folder and back to the root change nothing" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
         let scan = work.join("scan")?
@@ -53,7 +53,7 @@ test "links to an outside file, an outside folder and back to the root change no
 }
 
 test "a link or a missing path is refused as the root of a walk" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
         let scan = work.join("scan")?
@@ -79,19 +79,19 @@ priv layer SwappedAfterListing: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a folder swapped for a link during the walk is refused, not entered" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         std.sys.Fs.make_dir_all("/scan")?
         std.sys.Fs.make_dir_all("/outside")?
         std.sys.Fs.write("/outside/sentinel.txt", Vec.filled(50, 120))?
         std.sys.Fs.symlink("/outside", "/scan/swapped")?
-        provide { SwappedAfterListing } {
+        provide { SwappedAfterListing, OneByOne } {
             assert tree_outcome("/scan") == "incomplete 0, without /scan/swapped"
         }
     }
 }
 
 test "an empty folder is a complete zero" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
 
@@ -100,7 +100,7 @@ test "an empty folder is a complete zero" {
 }
 
 test "a locked folder is reported and the rest is still measured" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
         let scan = work.join("scan")?
@@ -127,18 +127,18 @@ priv layer FileVanishes: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a file that vanishes is reported and the rest is still measured" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         std.sys.Fs.make_dir_all("/scan")?
         std.sys.write_text("/scan/gone.txt", "vanishing")?
         std.sys.write_text("/scan/kept.txt", "abc")?
-        provide { FileVanishes } {
+        provide { FileVanishes, OneByOne } {
             assert tree_outcome("/scan") == "incomplete 3, without /scan/gone.txt"
         }
     }
 }
 
 test "unread items come back in path order, each with its reason" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
         let scan = work.join("scan")?
@@ -153,7 +153,7 @@ test "unread items come back in path order, each with its reason" {
 }
 
 test "a file with two names counts once, and only when both are inside" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-tree")?
         defer std.r#test.TempDir.close_quiet(move work)
         let scan = work.join("scan")?
@@ -177,12 +177,12 @@ priv layer OddNames: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a name that isn't text makes the folder incomplete, never silently smaller" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_named("a")?
         make_named("b")?
         std.sys.Fs.make_dir_all("${modules_of("a")}/react/odd")?
         std.sys.Fs.make_dir_all("/Users/me/code/odd")?
-        provide { OddNames } {
+        provide { OddNames, OneByOne } {
             assert tree_outcome(modules_of("a")) == "incomplete 2, without ${modules_of("a")}/react/odd"
             let r = report_on("/Users/me/code")?
             r.judge(today(), "/Users/me")

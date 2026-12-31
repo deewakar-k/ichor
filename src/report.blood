@@ -80,7 +80,7 @@ priv fn date_in(last_changed: Option<str>) -> Option<std.time.Timestamp> {
 
 /// Scans `dir` and reports on it. The scan runs on the folder's real location, so what is reported,
 /// and later judged, is exactly what was looked at.
-pub fn report_on(dir: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+pub fn report_on(dir: str) -> Report needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
     let _ = real_folder(without_trailing_slashes(dir))?
     let root = std.sys.Fs.resolve(dir)?
     report_from(root, ["."], scan_projects(root)?)

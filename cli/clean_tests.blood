@@ -31,7 +31,7 @@ const CHAT: str = "/Users/me/code/clients/chat/node_modules"
 
 test "yes moves exactly the list, and undo brings it back" {
     for typed in ["y\n", "Y\n", "yes\n", " yes \n"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_mixed_home()?
             let (status, out) = say("clean", typed)?
             assert status == 0 && out == "$ASKED \n16 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n"
@@ -46,7 +46,7 @@ test "yes moves exactly the list, and undo brings it back" {
 test "anything else moves nothing, and there is never a second question" {
     // Without enter at the end, nobody finished saying yes.
     for typed in ["", "\n", "n\n", "no\n", "y", "yes", "move\n", "move all\n", "yes please\n", "yy\n", "n\ny\n", "\ny\n", "ｙ\n"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_mixed_home()?
             let before = everything()?
             assert say("clean", typed)? == (1, "$ASKED \nnothing moved\n")
@@ -56,7 +56,7 @@ test "anything else moves nothing, and there is never a second question" {
 }
 
 test "a change made while ichor waits takes that one out, and never adds anything" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_mixed_home()?
         provide { Meddler } {
             let (status, out) = say("clean", "y\n")?
@@ -77,7 +77,7 @@ empty the trash to free the space. to undo: ichor undo
 }
 
 test "clean never needs a project name, and doesn't take one" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_mixed_home()?
         for old in ["clean app", "clean code/app", "clean app /Users/me/code", "clean ."] { assert say(old, "y\n")?.0 == 2 }
         assert std.sys.Fs.exists(APP)? && !say("--help", "")?.1.contains("<project>")
@@ -85,7 +85,7 @@ test "clean never needs a project name, and doesn't take one" {
 }
 
 test "clean --verbose names every folder and how to get it back" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_mixed_home()?
         std.sys.write_text("/Users/me/code/app/yarn.lock", "react@^19:\n  version \"19.0.0\"\n")?
         let text = say("clean --verbose", "")?.1
@@ -95,13 +95,13 @@ test "clean --verbose names every folder and how to get it back" {
 }
 
 test "with nothing to clean there is no list, and it says so" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         provide { PretendTrash } {
             assert say("clean", "")? == (0, "nothing to clean\n\n4 bytes left alone. see why: ichor scan --verbose\n")
         }
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
-        provide { Locked } { provide { PretendTrash } {
+        provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             let (status, out) = say("clean --verbose", "")?
             assert status == 3 && out.starts_with("nothing to clean in what could be read\n\n") && out.contains("\n  ~/code/locked: permission denied\n")
         } }
@@ -109,7 +109,7 @@ test "with nothing to clean there is no list, and it says so" {
 }
 
 test "clean refuses without a person, and says when it can't find the home folder" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_mixed_home()?
         for bad in ["clean --json", "clean --force", "clean --yes"] { assert say(bad, "y\n")?.0 == 2 }
         std.sys.Env.Test.set("HOME", "/Users/gone")
@@ -121,7 +121,7 @@ test "clean refuses without a person, and says when it can't find the home folde
 }
 
 test "scan and clean always agree on the number" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_mixed_home()?
         let first = say("scan", "")?.1.split("\n")[0].clone()
         assert first == "16 bytes can be cleaned" && say("clean", "n\n")?.1.starts_with("$first\n")

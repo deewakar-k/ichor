@@ -2,7 +2,7 @@
 namespace ichor.cli
 
 test "scan, clean and undo in as few words as possible" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_app("/Users/me/code/album")?
@@ -20,7 +20,7 @@ test "scan, clean and undo in as few words as possible" {
 }
 
 test "an empty home is one line and one hint" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Env.Test.set("NO_COLOR", "1")
         std.sys.Stdio.Capture.set_tty(true)
@@ -32,10 +32,10 @@ test "an empty home is one line and one hint" {
 }
 
 test "what couldn't be read is one line, and --verbose names it" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
-        provide { Locked } { provide { PretendTrash } {
+        provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             let missed = "\n1 item couldn't be read, so there may be more. see which: ichor scan --verbose\n"
             assert say("scan", "")? == (3, "4 bytes can be cleaned\n\n  4 bytes  old project packages\n\nrun ichor clean\n$missed")
             assert say("clean", "n\n")?.1.ends_with(missed)
@@ -48,7 +48,7 @@ test "what couldn't be read is one line, and --verbose names it" {
 }
 
 test "undo and clean still explain anything that didn't go to plan" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         assert say("clean", "y\n")?.0 == 0
         std.sys.Fs.make_dir_all("$APP/installed-again")?
@@ -66,7 +66,7 @@ priv layer OtherAppTrash: ichor.Trash needs { std.sys.Fs } {
 }
 
 test "when macos won't let this app undo, ichor says what will work" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         provide { PretendTrash } { assert say("clean", "y\n")?.0 == 0 }
         provide { OtherAppTrash } {

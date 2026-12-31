@@ -11,7 +11,7 @@ priv fn lock_answer(home: str) -> str needs { std.sys.Fs } {
 }
 
 test "only one can hold the lock, and it's free again once closed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-lock")?
         defer std.r#test.TempDir.close_quiet(move work)
         let home = work.path().clone()
@@ -25,7 +25,7 @@ test "only one can hold the lock, and it's free again once closed" {
 }
 
 test "a link where the lock should be is refused" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-lock")?
         defer std.r#test.TempDir.close_quiet(move work)
         let own = "${work.path()}/Library/Application Support/ichor"
@@ -38,7 +38,7 @@ test "a link where the lock should be is refused" {
 }
 
 test "a clean and an undo both wait their turn, and nothing moves meanwhile" {
-    provide { std.sys.MemFs, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
         assert receipt_for("a", false)?.complete
         make_named("b")?
         let .Some(p) = freeze_one("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }
@@ -54,7 +54,7 @@ test "a clean and an undo both wait their turn, and nothing moves meanwhile" {
 }
 
 test "looking and refusing leave nothing behind in the library" {
-    provide { std.sys.MemFs, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
         make_named("mine")?
         std.sys.write_text("/Users/me/code/mine/node_modules/photo.jpg", "x")?
         let _ = receipt_for("mine", false)?
@@ -64,7 +64,7 @@ test "looking and refusing leave nothing behind in the library" {
 }
 
 test "an undo that was planned before another clean is refused" {
-    provide { std.sys.MemFs, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
         assert receipt_for("a", false)?.complete
         let .Found { journal } = last_clean("/Users/me") else { assert false; return }
         assert receipt_for("b", false)?.complete
@@ -75,7 +75,7 @@ test "an undo that was planned before another clean is refused" {
 }
 
 test "a clean always counts as the newest, even if the clock jumps back" {
-    provide { std.sys.MemFs, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
         assert receipt_for("a", false)?.complete
         make_named("b")?
         let .Some(p) = freeze_one("/Users/me/code", "b", today(), "/Users/me")? else { assert false; return }

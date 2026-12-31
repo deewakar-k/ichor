@@ -41,7 +41,7 @@ test "an unclear home folder allows nothing, not even temporary folders" {
 }
 
 test "the home folder is found by its real location" {
-    provide { std.sys.MemFs, std.sys.Env.Test } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, std.sys.Env.Test } {
         std.sys.Fs.make_dir_all("/Users/me")?
         std.sys.Fs.symlink("/Users/me", "/home")?
         assert home_folder() == ""
@@ -53,7 +53,7 @@ test "the home folder is found by its real location" {
 }
 
 test "a scan reports and judges the real location, however the path was written" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-places")?
         defer std.r#test.TempDir.close_quiet(move work)
         let real = "${work.path()}/real"

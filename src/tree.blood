@@ -38,53 +38,93 @@ priv fn TreeSize.skip(mut size: TreeSize, path: str, reason: str) {
 
 /// Measures the regular files anywhere below `dir`. Links are never followed, so the walk cannot
 /// leave `dir` or loop. Trouble with `dir` itself fails; trouble below it is recorded.
-pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+pub fn tree_size(dir: str) -> TreeSize needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
     let root = without_trailing_slashes(dir)
-    let top = real_folder(root)?
-    let size = TreeSize { bytes: 0, shared: 0, unmeasured: [], changed: top.changed, contents: Contents {}, marked: [] }
-    let pending: Vec<str> = []
+    let top = std.sys.Fs.stat(root)?
+    if top.kind != .Dir { fail NotDirectory { kind: top.kind } }
+    let size = no_size(top.modified)
     let names = Names { found: Map.new() }
-    add_entries(root, top, mut size, mut pending, mut names)
-    loop {
-        let folder = pending.pop() ?? break
-        try {
-            let inside = real_folder(folder)?
-            if inside.dev != top.dev { size.skip(folder, OTHER_DRIVE) } else { add_entries(folder, inside, mut size, mut pending, mut names) }
-        } catch {
-            std.sys.IoError { kind, .. } => size.skip(folder, in_words(kind)),
-            NotDirectory { kind } => size.skip(folder, "changed into a $kind during the scan"),
-        }
+    // Trouble with the folder itself is a failure, not a small number.
+    let _ = std.sys.Fs.list_lossless(root)?
+    let level: Vec<Part> = [measure_folder(root, top.dev)]
+    // One level of folders at a time, with several folders at once. Most of the time goes to waiting for
+    // the disk, and the answers are put together in order, so the result is always the same.
+    while !level.is_empty() {
+        let next: Vec<str> = []
+        for part in level { take_in(part, mut size, mut names, mut next) }
+        level = std.tasks.par_map_dynamic(next, share_of(next.len()), { folder => measure_folder(folder, top.dev) })
     }
     settle_names(names, mut size.bytes, mut size.shared)
     std.sort.sort_by_key(mut size.unmeasured) { item => item.path.clone() }
     size
 }
 
-/// Adds the files in `inside` to `size` and queues its folders in `pending`.
-priv fn add_entries(folder: str, inside: Folder, mut size: TreeSize, mut pending: Vec<str>, mut names: Names) needs { std.sys.Fs } {
-    size.changed = later(size.changed, inside.changed)
-    if inside.odd { size.skip(folder, ODD_NAME) }
-    for entry in inside.entries {
-        let path = std.path.join(folder, entry.name)
-        if is_marked(entry.name) { size.marked.push(path.clone()) }
-        match entry.kind {
-            .File => try {
-                let file = regular_file(path)?
-                if file.nlink > 1 { add_name(mut names, file.dev, file.inode, file.nlink, file.len) } else { size.bytes += file.len }
-                size.contents.files += 1
-                size.changed = later(size.changed, file.modified)
-            } catch {
-                std.sys.IoError { kind, .. } => size.skip(path, in_words(kind)),
-                NotRegularFile { kind } => size.skip(path, "changed into a $kind during the scan"),
+/// How many workers read folders at the same time. Most of the time goes to waiting for the disk, so a
+/// few more than there are cores helps, and very many get in each other's way.
+const WORKERS: u64 = 16
+
+/// How many of `count` folders each worker gets, so that there are never more than `WORKERS` at once.
+priv fn share_of(count: u64) -> u64 { count / WORKERS + 1 }
+
+priv fn no_size(changed: std.time.Timestamp) -> TreeSize { TreeSize { bytes: 0, shared: 0, unmeasured: [], changed, contents: Contents {}, marked: [] } }
+
+/// What one folder holds directly.
+priv struct Part {
+    size: TreeSize,
+    folders: Vec<str>,
+    /// Files with more than one name.
+    named: Vec<Thing>,
+}
+
+/// Measures only `folder` itself, which has to be on the drive `dev`. Never fails: trouble is recorded.
+priv fn measure_folder(folder: str, dev: u64) -> Part needs { std.sys.Fs, Shelves } {
+    let part = Part { size: no_size(std.time.Timestamp { ns: std.i64.MIN }), folders: [], named: [] }
+    try {
+        let itself = std.sys.Fs.stat(folder)?
+        if itself.kind != .Dir {
+            part.size.skip(folder, "changed into a ${itself.kind} during the scan")
+        } else if itself.dev != dev { part.size.skip(folder, OTHER_DRIVE) } else {
+            part.size.changed = itself.modified
+            add_things(folder, Shelves.read(folder)?, mut part)
+        }
+    } catch { std.sys.IoError { kind, .. } => part.size.skip(folder, in_words(kind)) }
+    part
+}
+
+/// Adds the files in `shelf` to `part` and lists its folders.
+priv fn add_things(folder: str, shelf: Shelf, mut part: Part) {
+    if shelf.odd { part.size.skip(folder, ODD_NAME) }
+    for t in shelf.trouble { part.size.skip(std.path.join(folder, t.path), t.reason) }
+    for thing in shelf.things {
+        if is_marked(thing.name) { part.size.marked.push(std.path.join(folder, thing.name)) }
+        match thing.kind {
+            .File => {
+                if thing.names > 1 { part.named.push(thing.clone()) } else { part.size.bytes += thing.len }
+                part.size.contents.files += 1
+                part.size.changed = later(part.size.changed, thing.modified)
             },
             .Dir => {
-                size.contents.folders += 1
-                pending.push(move path)
+                part.size.contents.folders += 1
+                part.folders.push(std.path.join(folder, thing.name))
             },
-            .Symlink => size.contents.links += 1,
-            .Other => size.contents.others += 1,
+            .Symlink => part.size.contents.links += 1,
+            .Other => part.size.contents.others += 1,
         }
     }
+}
+
+/// Adds `part` to `size`, and its folders to `next`.
+priv fn take_in(part: Part, mut size: TreeSize, mut names: Names, mut next: Vec<str>) {
+    size.bytes += part.size.bytes
+    size.changed = later(size.changed, part.size.changed)
+    size.contents.files += part.size.contents.files
+    size.contents.folders += part.size.contents.folders
+    size.contents.links += part.size.contents.links
+    size.contents.others += part.size.contents.others
+    for u in part.size.unmeasured { size.unmeasured.push(Unmeasured { path: u.path.clone(), reason: u.reason.clone() }) }
+    for path in part.size.marked { size.marked.push(path.clone()) }
+    for file in part.named { add_name(mut names, file.dev, file.inode, file.names, file.len) }
+    for path in part.folders { next.push(path.clone()) }
 }
 
 priv fn later(a: std.time.Timestamp, b: std.time.Timestamp) -> std.time.Timestamp { if a.ns >= b.ns { a } else { b } }

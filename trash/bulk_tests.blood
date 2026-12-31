@@ -1,0 +1,66 @@
+/// The fast way of reading a folder must say exactly what the slow way says. On a real disk.
+namespace ichor.trash
+
+/// Everything in `shelf`, one line each, in name order.
+priv fn told(shelf: ichor.Shelf) -> str {
+    let lines = ["$t" for t in shelf.things]
+    std.sort.sort_by_key(mut lines) { l => l.clone() }
+    "${shelf.odd} ${shelf.trouble.len()}\n${std.text.join(lines, "\n")}"
+}
+
+/// What both ways say about `dir`. Fails the test when they differ.
+priv fn same(dir: str) -> str needs { Kernel, std.sys.Fs } fails { std.sys.IoError } {
+    let slow = provide { ichor.OneByOne } { told(ichor.Shelves.read(dir)?) }
+    let fast = told((try read_bulk(dir)).ok() ?? ichor.Shelf { things: [], trouble: [], odd: true })
+    if slow == fast { slow } else { "slow:\n$slow\nfast:\n$fast" }
+}
+
+test "both ways agree on files, folders, links, odd dates, long names and names of every kind" {
+    provide { std.sys.Host, Kernel } {
+        let work = std.r#test.TempDir.with_prefix("ichor-bulk")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let top = work.path().clone()
+        std.sys.Fs.make_dir_all("$top/folder/inner")?
+        std.sys.write_text("$top/empty", "")?
+        std.sys.write_text("$top/file", "hello")?
+        std.sys.write_text("$top/a name with spaces, é🩸 and \"quotes\"", "x")?
+        std.sys.write_text("$top/${std.text.repeat("n", 255)}", "xx")?
+        std.sys.Fs.symlink("file", "$top/link")?
+        std.sys.Fs.symlink("/nowhere", "$top/broken")?
+        std.sys.Fs.link_os(std.path.OsPath.from_str("$top/file"), std.path.OsPath.from_str("$top/folder/second name"))?
+        std.sys.Fs.set_times("$top/empty", .Omit, .At { value: std.time.Timestamp { ns: 1_234_567_890_123_456_789 } })?
+        let said = same(top)?
+        assert !said.starts_with("slow:") && said.starts_with("false 0\n") && said.lines().len() == 8
+        assert said.contains("names: 2") && said.contains("1234567890123456789")
+        assert !same("$top/folder")?.starts_with("slow:") && same("$top/folder/inner")? == "false 0\n"
+    }
+}
+
+test "both ways agree on a folder far too big for one answer" {
+    provide { std.sys.Host, Kernel } {
+        let work = std.r#test.TempDir.with_prefix("ichor-bulk")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        for i in 0..3000u64 { std.sys.write_text("${work.path()}/file-number-$i", "$i")? }
+        let said = same(work.path())?
+        assert !said.starts_with("slow:") && said.lines().len() == 3001
+    }
+}
+
+test "anything unusual goes the slow way, and a link is never opened" {
+    provide { std.sys.Host, Kernel } {
+        let work = std.r#test.TempDir.with_prefix("ichor-bulk")?
+        defer std.r#test.TempDir.close_quiet(move work)
+        let top = work.path().clone()
+        std.sys.Fs.make_dir_all("$top/real")?
+        std.sys.write_text("$top/real/file", "x")?
+        std.sys.Fs.symlink("$top/real", "$top/link")?
+        for path in ["$top/link", "$top/real/file", "$top/gone"] { assert (try read_bulk(path)).ok() is .None }
+        // A date from before 1970 isn't understood by the fast way, so the slow one answers.
+        std.sys.Fs.set_times("$top/real/file", .Omit, .At { value: std.time.Timestamp { ns: -5_000_000_000 } })?
+        assert (try read_bulk("$top/real")).ok() is .None
+        provide { InBulk } {
+            assert ichor.Shelves.read("$top/real")?.things[0].modified.ns == -5_000_000_000
+            assert (try ichor.Shelves.read("$top/gone")).ok() is .None
+        }
+    }
+}

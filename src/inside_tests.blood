@@ -16,7 +16,7 @@ priv fn install() needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.write_text("/code/app/yarn.lock", "react@19:\n  version \"19.0.0\"\n\n\"@babel/core@7\", \"@babel/parser@7\":\n  version \"7.0.0\"\n")?
 }
 
-priv fn strays() -> str needs { std.sys.Fs } {
+priv fn strays() -> str needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     try {
         let found = first_item()?.strays
         std.text.join(["${std.path.relative("app/node_modules", s.path)}: ${s.reason}" for s in found], "; ")
@@ -24,7 +24,7 @@ priv fn strays() -> str needs { std.sys.Fs } {
 }
 
 test "a tidy install has no strays" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         install()?
         assert strays() == ""
     }
@@ -46,7 +46,7 @@ test "each thing that doesn't belong is named with its reason" {
         ("react/.env.example", ""), ("react/.environment", ""), ("react/.gitignore", ""), (".DS_Store", ""),
     ]
     for (file, want) in cases {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             install()?
             std.sys.Fs.make_dir_all(std.path.parent("/code/app/node_modules/$file") ?? "/")?
             std.sys.write_text("/code/app/node_modules/$file", "x")?
@@ -56,7 +56,7 @@ test "each thing that doesn't belong is named with its reason" {
 }
 
 test "strays come in path order, and one thing is named once" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         install()?
         std.sys.write_text("/code/app/node_modules/zebra.txt", "x")?
         std.sys.write_text("/code/app/node_modules/.env", "x")?
@@ -66,7 +66,7 @@ test "strays come in path order, and one thing is named once" {
 }
 
 test "a package whose package.json is a link or can't be checked is a stray" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         install()?
         std.sys.Fs.remove("/code/app/node_modules/react/package.json")?
         std.sys.Fs.symlink("/code/app/package.json", "/code/app/node_modules/react/package.json")?
@@ -84,9 +84,9 @@ priv layer LockedScope: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a locked group of packages is a stray, and the project stays in the report" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         install()?
-        provide { LockedScope } {
+        provide { LockedScope, OneByOne } {
             assert strays() == "@babel: couldn't look inside"
             assert !report_on("/code")?.complete
         }

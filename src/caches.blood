@@ -27,13 +27,14 @@ priv fn is_known_tool(tool: str) -> bool {
     false
 }
 
-/// Adds every known cache in `home`, its real location, to `report`.
-priv fn add_caches(mut report: Report, home: str) needs { std.sys.Fs } {
-    for (tool, path) in CACHES { add_cache(mut report, home, path, tool) }
+/// Adds every known cache in `home`, its real location, to `report`. Without `everything`, only the ones
+/// clean may take.
+priv fn add_caches(mut report: Report, home: str, everything: bool) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+    for (tool, path) in CACHES { if everything || is_movable(path) { add_cache(mut report, home, path, tool) } }
 }
 
 /// A report on nothing but the cache that `tool` keeps at `path` in `home`.
-priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.sys.Fs } {
+priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     let report = report_from(home, ["."], no_projects())
     add_cache(mut report, home, path, tool)
     settle_report(mut report)
@@ -41,7 +42,7 @@ priv fn report_on_cache(home: str, path: str, tool: str) -> Report needs { std.s
 }
 
 /// Adds the cache that `tool` keeps at `path` in `home`. Adds nothing when there isn't one.
-priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs } {
+priv fn add_cache(mut report: Report, home: str, path: str, tool: str) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     let place = std.path.join(home, path)
     try {
         if why_closed(place, home)? is .Some(reason) {
@@ -161,7 +162,11 @@ priv fn add_unnamed(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) 
     if entry.name != ".DS_Store" && !is_marked(entry.name) { strays.push(Stray { path: path.clone(), reason: "not named by npm" }) }
 }
 
-priv fn is_bun_index(name: str) -> bool { name.len() == 20 && name.ends_with(".npm") && is_number(name[0..16], true) }
+/// Like `02b5f9d5deabbc9a.npm`, with a second checksum after a dash for packages from another registry.
+priv fn is_bun_index(name: str) -> bool {
+    if (name.len() != 20 && name.len() != 37) || !name.ends_with(".npm") || !is_number(name[0..16], true) { return false }
+    name.len() == 20 || (name.byte(16) == '-' && is_number(name[17..33], true))
+}
 
 /// Whether Bun would give a package this name, like `react@19.0.0@@@1`. A package the person patched has
 /// `_patch_hash=` and a checksum after that.

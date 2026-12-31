@@ -61,7 +61,7 @@ priv fn long_after() -> std.time.Timestamp needs { std.sys.Clock } { std.time.Ti
 
 /// The first item of `project` in `dir`, frozen even when it must be left alone. `None` when there is no
 /// such project, or it couldn't be frozen.
-priv fn freeze_one(dir: str, project: str, now: std.time.Timestamp, home: str) -> Option<FrozenItem> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+priv fn freeze_one(dir: str, project: str, now: std.time.Timestamp, home: str) -> Option<FrozenItem> needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
     let report = report_on(dir)?
     report.judge(now, home)
     for item in report.items { if item.owner == project && item.kind == DEPENDENCIES { return freeze_item(report, item) } }
@@ -69,7 +69,7 @@ priv fn freeze_one(dir: str, project: str, now: std.time.Timestamp, home: str) -
 }
 
 /// Freezes a project, changes it, and returns what was noticed.
-priv fn after(what: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+priv fn after(what: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
     let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
     defer std.r#test.TempDir.close_quiet(move work)
     let home = "${work.path()}/me"
@@ -84,11 +84,11 @@ priv fn after(what: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs }
 }
 
 test "an untouched project is still as planned, and so is one whose own code changed" {
-    provide { std.sys.Host } { assert after("nothing")? == "nothing" && after("own code")? == "nothing" }
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } { assert after("nothing")? == "nothing" && after("own code")? == "nothing" }
 }
 
 test "every kind of change inside is noticed and named" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let file = "app/node_modules/react/lib/index.js"
         assert after("longer")? == "$file changed"
         // Same length, so only the dates and the serial number can tell.
@@ -104,7 +104,7 @@ test "every kind of change inside is noticed and named" {
 }
 
 test "a file or folder swapped for another is noticed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         assert after("swapped folder")? == "app/node_modules changed"
         assert after("swapped for link")? == "app/node_modules changed"
         assert after("link moved")? == "app/node_modules/.bin/react changed"
@@ -112,14 +112,14 @@ test "a file or folder swapped for another is noticed" {
 }
 
 test "a project that is no longer ready says why" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         assert after("lockfile")? == "1 thing inside may be yours"
         assert after("manifest")? == "ichor can't tell what it is any more"
     }
 }
 
 test "a folder that can't be read is never called unchanged" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         assert after("locked folder")? == "app/node_modules couldn't be read again"
         let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
         defer std.r#test.TempDir.close_quiet(move work)
@@ -133,7 +133,7 @@ test "a folder that can't be read is never called unchanged" {
 }
 
 test "working on the project after the list was made takes it out" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
         defer std.r#test.TempDir.close_quiet(move work)
         let home = std.sys.Fs.resolve(work.path())?
@@ -174,7 +174,7 @@ priv layer FolderTrash: Trash needs { std.sys.Fs } {
 
 test "ichor's own moves don't make the next project look used, and somebody else's changes still do" {
     for meddle in [false, true] {
-        provide { std.sys.Host, FolderTrash } {
+        provide { std.sys.Host, std.tasks.PoolTasks, OneByOne, FolderTrash } {
             let work = std.r#test.TempDir.with_prefix("ichor-nested")?
             defer std.r#test.TempDir.close_quiet(move work)
             let home = std.sys.Fs.resolve(work.path())?
@@ -203,7 +203,7 @@ test "ichor's own moves don't make the next project look used, and somebody else
 
 test "what no longer agrees with the scan isn't frozen" {
     for what in ["same count, more bytes", "same bytes, more folders", "same bytes, more links"] {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             make_named("a")?
             make_named("b")?
             let report = report_on("/Users/me/code")?
@@ -222,7 +222,7 @@ test "what no longer agrees with the scan isn't frozen" {
 }
 
 test "a code folder replaced by a link is noticed, even when everything inside is the same" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_named("a")?
         let .Some(frozen) = freeze_one("/Users/me/code", "a", today(), "/Users/me")? else { assert false; return }
         std.sys.Fs.rename("/Users/me/code", "/moved")?
@@ -232,7 +232,7 @@ test "a code folder replaced by a link is noticed, even when everything inside i
 }
 
 test "a second look accepts no proof from the home folder either" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_named("a")?
         let report = report_on_home("/Users/me", Reach { deep: false, everything: false })?
         report.judge(today(), "/Users/me")
@@ -244,7 +244,7 @@ test "a second look accepts no proof from the home folder either" {
 }
 
 test "something marked after it was frozen is never moved" {
-    provide { std.sys.MemFs, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
         for name in ["a", "b"] { make_named(name)? }
         let report = report_on("/Users/me/code")?
         report.judge(today(), "/Users/me")
@@ -256,7 +256,7 @@ test "something marked after it was frozen is never moved" {
 }
 
 test "only the exact date ichor's own move gave a folder is ignored" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_named("a")?
         touch("/Users/me/code/a", 9)?
         for (day, want) in [(9i64, 0i64), (8, 9)] {
@@ -267,7 +267,7 @@ test "only the exact date ichor's own move gave a folder is ignored" {
 }
 
 test "a folder with files of two names freezes, and a name added outside takes it out" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let work = std.r#test.TempDir.with_prefix("ichor-frozen")?
         defer std.r#test.TempDir.close_quiet(move work)
         let home = std.sys.Fs.resolve(work.path())?

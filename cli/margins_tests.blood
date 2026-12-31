@@ -1,0 +1,36 @@
+/// The room around everything ichor prints.
+namespace ichor.cli
+
+/// What a person sees after `command`, exactly as it reaches the terminal.
+priv fn seen(command: str, typed: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed } {
+    std.sys.Stdio.Capture.clear_stdout()
+    std.sys.Stdio.Capture.clear_stderr()
+    std.sys.Stdio.Capture.feed_text(typed)
+    let _ = start([w.clone() for w in command.split(" ") if w != ""])
+    "${std.sys.Stdio.Capture.stdout_text()?}${std.sys.Stdio.Capture.stderr_text()?}"
+}
+
+test "every page has an empty line above it and a margin on the left" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        assert seen("scan", "")? == "\n  4 bytes can be cleaned\n\n    4 bytes  old project packages\n\n  run ichor clean\n"
+        assert seen("clean", "n\n")? == "\n  4 bytes can be cleaned\n\n    4 bytes  old project packages\n\n  move to the trash? [y/N] \n  nothing moved\n"
+        assert seen("undo", "")? == "\n  nothing has been cleaned yet\n"
+        assert seen("--version", "")? == "\n  ichor 0.1.0\n"
+        assert seen("scan --deep", "")?.ends_with("  looking further...\r                    \r")
+        for command in ["scan", "scan --verbose", "scan --deep --verbose", "clean --verbose", "--help", "--help --all", "claen", "scan --only nmp", "scan /nowhere", "clean --plan 1", "undo"] {
+            let text = seen(command, "n\n")?
+            assert text.starts_with("\n  ") && !text.starts_with("\n\n")
+            for line in text.split("\r")[0].lines() { assert line == "" || line.starts_with("  ") }
+        }
+    }
+}
+
+test "programs get exactly what they got before" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        assert seen("scan --json", "")? == say("scan --json", "")?.1
+        std.sys.Stdio.Capture.set_tty(false)
+        for command in ["scan", "--help", "claen", "scan --verbose"] { assert seen(command, "")? == say(command, "")?.1 }
+    }
+}

@@ -11,13 +11,13 @@ priv fn add_planned_home() needs { std.sys.Clock.TestControl, std.sys.Env.TestCo
     std.sys.Stdio.Capture.set_tty(false)
 }
 
-priv fn new_plan(flags: str) -> ichor.SavedPlan needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+priv fn new_plan(flags: str) -> ichor.SavedPlan needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
     let _ = say("plan --json $flags", "")?
     std.json.decode<ichor.SavedPlan>(std.sys.Stdio.Capture.stdout_text()?)?
 }
 
 test "a plan is saved without moving anything, and then carried out once, without a question" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_planned_home()?
         let before = everything()?
         let plan = new_plan("")?
@@ -39,7 +39,7 @@ test "a plan is saved without moving anything, and then carried out once, withou
 }
 
 test "people get the same short page, and the next step" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_planned_home()?
         let (status, out) = say("plan --only npm", "")?
         assert status == 0 && out.starts_with("12 bytes can be cleaned\n\n  12 bytes  npm cache\n\ngood once, for 15 minutes: ichor clean --plan ")
@@ -49,7 +49,7 @@ test "people get the same short page, and the next step" {
 }
 
 test "a plan is refused when it is old, unknown, damaged, from another version or for somebody else" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_planned_home()?
         let plan = new_plan("")?
         let file = "$PLANS/${plan.id}.json"
@@ -71,7 +71,7 @@ test "a plan is refused when it is old, unknown, damaged, from another version o
 }
 
 test "what changed since the plan was made is skipped, and nothing is ever added" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_planned_home()?
         let plan = new_plan("")?
         std.sys.write_text("$APP/react/new.js", "x")?
@@ -92,7 +92,7 @@ test "editing the saved file can't make ichor take something else" {
         ("\"path\":\".npm/_cacache\"", "\"path\":\".npm\""), ("\"path\":\".npm/_cacache\"", "\"path\":\"code\""),
     ]
     for (from, to) in swaps {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_planned_home()?
             let plan = new_plan("")?
             let file = "$PLANS/${plan.id}.json"
@@ -106,7 +106,7 @@ test "editing the saved file can't make ichor take something else" {
 }
 
 test "a used plan stays used even if nothing could be moved, and old plans are tidied away" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
         provide { RefusingTrash } {
             add_planned_home()?
             let plan = new_plan("")?
@@ -122,10 +122,10 @@ test "a used plan stays used even if nothing could be moved, and old plans are t
 }
 
 test "a plan from an incomplete scan says so" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
         add_planned_home()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
-        provide { Locked } { provide { PretendTrash } {
+        provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             assert say("plan --json", "")?.0 == 3
             let plan = std.json.decode<ichor.SavedPlan>(std.sys.Stdio.Capture.stdout_text()?)?
             assert !plan.complete && plan.issues[0].path == "code/locked" && plan.items.len() == 3
@@ -136,7 +136,7 @@ test "a plan from an incomplete scan says so" {
 test "a changed date inside, or work on the project, is enough to skip it" {
     let day = std.time.Timestamp { ns: 146 * 86_400_000_000_000 }
     for (path, why) in [("$APP/react/package.json", "changed since the plan was made"), ("/Users/me/code/app/package.json", "in use")] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_planned_home()?
             let plan = new_plan("")?
             std.sys.Fs.set_times(path, .Omit, .At { value: if why == "in use" { day } else { std.time.Timestamp { ns: 1 } } })?
@@ -147,7 +147,7 @@ test "a changed date inside, or work on the project, is enough to skip it" {
 }
 
 test "a clock that was set back doesn't make a plan younger" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_planned_home()?
         let plan = new_plan("")?
         std.sys.Clock.Test.reset()

@@ -2,5 +2,5 @@ Package {
     name: "ichor"
     version: "0.1.0"
     src: "src"
-    caps: [.Fs, .Env, .Stdio, .Clock]
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
 }

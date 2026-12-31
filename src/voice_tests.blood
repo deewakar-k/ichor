@@ -34,14 +34,14 @@ test "everything ichor says is lowercase" {
 }
 
 test "reasons found while scanning are lowercase too" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         add_project("/code/app", 10)?
         std.sys.Fs.make_dir_all("/code/app/node_modules/lib/.git")?
         std.sys.write_text("/code/app/node_modules/lib/.env", "x")?
         std.sys.Fs.make_dir_all("/code/locked")?
         std.sys.Fs.make_dir_all("/code/app/node_modules/locked")?
         std.sys.Fs.make_dir_all("/code/photos/node_modules")?
-        provide { LockedInReport } {
+        provide { LockedInReport, OneByOne } {
             let r = report_on("/code")?
             assert r.issues.len() == 2 && r.protected.len() == 1 && r.items[0].strays.len() == 4
             for f in r.issues { assert !has_capital(f.reason) }

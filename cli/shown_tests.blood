@@ -21,7 +21,7 @@ priv fn add_samples(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "--verbose and JSON show every kind, with its owner and why it stays" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_samples("/Users/me")?
         let r = scanned()?
@@ -50,10 +50,10 @@ priv layer Untouched: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "the short pages don't spend time on what can't be cleaned" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         add_samples("/Users/me")?
-        provide { Untouched } { provide { PretendTrash } {
+        provide { Untouched, ichor.OneByOne } { provide { PretendTrash } {
             assert say("scan", "")? == (0, "4 bytes can be cleaned\n\n  4 bytes  old project packages\n\nrun ichor clean\n")
             for command in ["clean", "clean --verbose"] { assert !say(command, "n\n")?.1.contains("couldn't be read") }
             assert say("scan --verbose", "")?.0 == 3
@@ -62,7 +62,7 @@ test "the short pages don't spend time on what can't be cleaned" {
 }
 
 test "clean moves none of them, and a named folder never pulls them in" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_samples("/Users/me")?
         assert !say("scan /Users/me --verbose", "")?.1.contains("ai sessions")
@@ -72,7 +72,7 @@ test "clean moves none of them, and a named folder never pulls them in" {
 }
 
 test "a known folder that is a link, or isn't a folder, isn't followed" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_samples("/outside")?
         std.sys.Fs.make_dir_all("/Users/me/.claude")?
@@ -86,10 +86,10 @@ test "a known folder that is a link, or isn't a folder, isn't followed" {
 }
 
 test "a private name that can't be read isn't told either" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/.claude/projects/divorce/locked")?
-        provide { Locked } { provide { PretendTrash } {
+        provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             let (status, text) = say("scan --verbose", "")?
             assert status == 3 && text.contains("\n  ~/.claude/projects: part of it couldn't be read\n")
             assert !text.contains("divorce") && !say("scan --json", "")?.1.contains("divorce")

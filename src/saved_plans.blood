@@ -89,7 +89,7 @@ priv fn plan_number(name: str) -> Option<u64> {
 
 /// Takes the plan called `id`, so that nobody can use it again, and freezes what it names. Everything is
 /// found and judged anew. What isn't exactly as it was comes back marked, and is then never moved.
-pub fn take_plan(id: str, now: std.time.Timestamp, home: str) -> Vec<FrozenItem> needs { std.sys.Fs } fails { PlanRefused } {
+pub fn take_plan(id: str, now: std.time.Timestamp, home: str) -> Vec<FrozenItem> needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { PlanRefused } {
     let folder = plan_folder(home)
     if plan_number("$id.json") is .None { fail PlanRefused { reason: "there is no such plan. $AGAIN" } }
     if std.sys.Fs.exists("$folder/$id.used") ?? false { fail PlanRefused { reason: "this plan was already used. $AGAIN" } }
@@ -110,7 +110,7 @@ pub fn take_plan(id: str, now: std.time.Timestamp, home: str) -> Vec<FrozenItem>
 }
 
 /// What `planned` names, as it is now.
-priv fn look_up(planned: PlannedItem, root: str, now: std.time.Timestamp, home: str) -> FrozenItem needs { std.sys.Fs } {
+priv fn look_up(planned: PlannedItem, root: str, now: std.time.Timestamp, home: str) -> FrozenItem needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     let old = planned.item
     let target = std.path.normalize(std.path.join(root, old.path))
     let within = std.path.join(root, old.path.split("/")[0])

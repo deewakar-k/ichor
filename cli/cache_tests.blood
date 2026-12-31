@@ -11,13 +11,13 @@ priv fn add_npm_cache(home: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     std.sys.write_text("$home/.npm/_cacache/index-v5/bb/1e/beef", "xx")?
 }
 
-priv fn scanned() -> ichor.Report needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+priv fn scanned() -> ichor.Report needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
     let _ = say("scan --json", "")?
     std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?
 }
 
 test "npm's cache is listed beside project storage, and nothing else in its folder is" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         // Logs, tools and logins can sit right beside the cache.
@@ -33,7 +33,7 @@ test "npm's cache is listed beside project storage, and nothing else in its fold
 }
 
 test "a named folder never pulls in the home folder's caches" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_npm_cache("/Users/me/code")?
@@ -44,7 +44,7 @@ test "a named folder never pulls in the home folder's caches" {
 
 test "a cache folder without npm's own folders inside isn't counted" {
     for missing in ["content-v2", "index-v5"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
             set_up()?
             add_npm_cache("/Users/me")?
             std.sys.Fs.rename("$CACHE/$missing", "$CACHE/holiday photos")?
@@ -57,7 +57,7 @@ test "a cache folder without npm's own folders inside isn't counted" {
 
 test "a cache that is a link, or reached through one, is named and never followed" {
     for link in [".npm", ".npm/_cacache"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
             set_up()?
             add_npm_cache("/outside")?
             if link != ".npm" { std.sys.Fs.make_dir_all("/Users/me/.npm")? }
@@ -88,16 +88,16 @@ priv layer NoCache: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a cache that can't be read makes the scan partial" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         add_npm_cache("/Users/me")?
         std.sys.Fs.make_dir_all("$CACHE/content-v2/locked")?
-        provide { LockedCache } { provide { PretendTrash } {
+        provide { LockedCache, ichor.OneByOne } { provide { PretendTrash } {
             let (status, out) = say("scan --verbose", "")?
             assert status == 3 && out.contains("  12 bytes  ~/.npm/_cacache  unknown  couldn't be fully read\n") && out.contains("\nleft alone: 16 bytes in 3 items\n") && out.contains("\nnothing to clean in what could be read - ")
             assert out.contains("\n  ~/.npm/_cacache/content-v2/locked: permission denied\n")
         } }
-        provide { NoCache } { provide { PretendTrash } {
+        provide { NoCache, ichor.OneByOne } { provide { PretendTrash } {
             let (status, out) = say("scan --verbose", "")?
             assert status == 3 && out.contains("\nnothing to clean in what could be read - ") && out.contains("\n  ~/.npm/_cacache: permission denied\n")
         } }
@@ -115,7 +115,7 @@ priv fn add_neighbors() needs { std.sys.Fs } fails { std.sys.IoError } {
 }
 
 test "clean moves npm's cache and nothing beside it, and undo brings it back" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_neighbors()?
@@ -129,7 +129,7 @@ test "clean moves npm's cache and nothing beside it, and undo brings it back" {
 }
 
 test "undo leaves the cache npm has made since alone" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_npm_cache("/Users/me")?
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Stdio.Capture.set_tty(true)
@@ -148,7 +148,7 @@ test "anything in the cache that npm didn't name keeps it where it is" {
         ("tmp2", "folder"), ("tmp/clone/.env", "file"),
     ]
     for (path, kind) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_npm_cache("/Users/me")?
             std.sys.Fs.make_dir_all(std.path.parent("$CACHE/$path") ?? "")?
@@ -166,7 +166,7 @@ test "anything in the cache that npm didn't name keeps it where it is" {
 }
 
 test "a cache npm touched in the last ten minutes is in use right now" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         std.sys.Clock.Test.advance(std.time.seconds(599))
@@ -186,7 +186,7 @@ priv layer BusyNpm: std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs } {
 }
 
 test "npm working while ichor waits takes the cache out of the batch" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         provide { BusyNpm } {
@@ -216,10 +216,12 @@ priv fn add_bun_shapes() needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.symlink("$BUN/react@19.0.0@@@1", "$BUN/react/19.0.0@@@1")?
     std.sys.Fs.symlink("$BUN/@types/node@24.0.0@@@1", "$BUN/@types/node/24.0.0@@@1")?
     std.sys.write_text("$BUN/.DS_Store", "")?
+    // The index of a package from another registry has two checksums.
+    std.sys.write_text("$BUN/02b5f9d5deabbc9a-1e2ff3c4a5b6c7d8.npm", "")?
 }
 
 test "clean moves bun's cache and nothing beside it, and undo brings it back" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_bun_cache("/Users/me")?
@@ -242,10 +244,10 @@ test "anything in bun's cache that bun didn't name keeps it where it is" {
     let cases: Vec<(str, str)> = [
         ("photos", "wedding.jpg"), ("", "notes.txt"), ("", ".env"), ("", "react@19.0.0@@@2"), ("@types", "todo.txt"), ("@types/mine", "x@@@1"),
         ("react@19.0.0", "a"), ("react@19.0.0@@@", "a"), ("react@19.0.0@@@x", "a"), ("react@19.0.0@@@1_patch_hash=", "a"), ("react@19.0.0@@@1_patch_hash=mine", "a"),
-        ("react@19.0.0@@@1-copy", "a"), ("@@@1", "a"), ("02b5f9d5deabbc9a.git", "HEAD"), ("1111111111111111.npm", "a"), ("@G@98e8ff1", "a"),
+        ("react@19.0.0@@@1-copy", "a"), ("@@@1", "a"), ("02b5f9d5deabbc9a.git", "HEAD"), ("1111111111111111.npm", "a"), ("", "02b5f9d5deabbc9a-1e2f.npm"), ("", "02b5f9d5deabbc9a-myownnotes16chr.npm"), ("", "02b5f9d5deabbc9a_1e2ff3c4a5b6c7d8.npm"), ("@G@98e8ff1", "a"),
     ]
     for (folder, name) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_bun_cache("/Users/me")?
             let path = if folder == "" { name } else { "$folder/$name" }
@@ -257,7 +259,7 @@ test "anything in bun's cache that bun didn't name keeps it where it is" {
             assert std.sys.Fs.exists("$BUN/$path")? && !std.sys.Fs.exists(APP)?
         }
     }
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_bun_cache("/Users/me")?
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Fs.make_dir_all("$BUN/react")?
@@ -269,7 +271,7 @@ test "anything in bun's cache that bun didn't name keeps it where it is" {
 
 test "a folder in bun's place without bun's own files isn't counted, and a link isn't followed" {
     for name in ["02b5f9d5deabbc9.npm", "02b5f9d5deabbc9a0.npm", "02b5f9d5deabbc9a.txt", "02b5f9d5deabbc9a", "02B5F9D5DEABBC9A.npm", "holiday-photos-1.npm", "folder"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_bun_cache("/Users/me")?
             std.sys.Fs.rename("$BUN/02b5f9d5deabbc9a.npm", "$BUN/$name")?
@@ -278,7 +280,7 @@ test "a folder in bun's place without bun's own files isn't counted, and a link 
         }
     }
     for link in [".bun", ".bun/install", ".bun/install/cache"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_bun_cache("/outside")?
             std.sys.Fs.make_dir_all(std.path.parent("/Users/me/$link") ?? "")?

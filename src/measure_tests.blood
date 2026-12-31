@@ -2,7 +2,7 @@
 namespace ichor
 
 test "a regular file holding abc measures 3 bytes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let file = dir.join("abc.txt")?
@@ -13,7 +13,7 @@ test "a regular file holding abc measures 3 bytes" {
 }
 
 test "a missing file is an error, not zero bytes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
         defer std.r#test.TempDir.close_quiet(move dir)
 
@@ -26,7 +26,7 @@ test "a missing file is an error, not zero bytes" {
 }
 
 test "a directory is refused" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
         defer std.r#test.TempDir.close_quiet(move dir)
 
@@ -39,7 +39,7 @@ test "a directory is refused" {
 }
 
 test "a symlink is refused, not followed to its target" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
         let dir = std.r#test.TempDir.with_prefix("ichor-measure")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let target = dir.join("abc.txt")?

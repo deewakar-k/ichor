@@ -2,7 +2,7 @@
 namespace ichor.cli
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, ichor.trash.Apple, ichor.trash.MacTrash } {
-        run(std.os.args())
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.Clock.Live, std.tasks.PoolTasks, ichor.trash.Apple, ichor.trash.Kernel, ichor.trash.InBulk, ichor.trash.MacTrash } {
+        start(std.os.args())
     }
 }

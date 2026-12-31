@@ -45,7 +45,7 @@ priv fn why_shown(path: str) -> Option<str> {
 }
 
 /// Adds every known place that exists in `home`, its real location, to `report`.
-priv fn add_known_places(mut report: Report, home: str) needs { std.sys.Fs } {
+priv fn add_known_places(mut report: Report, home: str) needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
     for (kind, owner, path, _) in KNOWN_PLACES {
         let place = std.path.join(home, path)
         try {

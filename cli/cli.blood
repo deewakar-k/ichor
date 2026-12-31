@@ -108,7 +108,7 @@ priv fn fits(options: Options, request: Request) -> bool {
 const NOT_UNDERSTOOD: str = "that isn't something ichor understands. try: ichor --help"
 
 /// Exit status: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure.
-pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } {
+pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves, ichor.Trash } {
     let .Some(sorted) = sort_out(args) else {
         std.sys.Stdio.eprintln(NOT_UNDERSTOOD)
         return 2
@@ -175,7 +175,7 @@ priv fn style() -> ichor.Style needs { std.sys.Env, std.sys.Stdio } { ichor.Styl
 
 priv fn clean_name(text: str) -> str { std.text.escape_term_hazards(text) }
 
-priv fn scan(named: Option<str>, options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn scan(named: Option<str>, options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves } fails { std.sys.IoError, ichor.NotDirectory } {
     let started = std.sys.Clock.now()
     let report = if named is .Some(folder) { ichor.report_on(folder)? } else {
         let home = ichor.home_folder()
@@ -204,7 +204,7 @@ priv fn repeated(options: Options) -> str {
 
 /// Scans the home folder. A deep scan can take a while, so on a terminal it says what it is doing, and
 /// wipes that line when it is done.
-priv fn look_at_home(home: str, reach: ichor.Reach) -> ichor.Report needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn look_at_home(home: str, reach: ichor.Reach) -> ichor.Report needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves } fails { std.sys.IoError, ichor.NotDirectory } {
     let says_so = reach.deep && std.sys.Stdio.is_tty(2)
     if says_so { std.sys.Stdio.write_err_bytes("looking further...")? }
     let found = ichor.report_on_home(home, reach)?
@@ -228,7 +228,7 @@ priv fn tell_missed(report: ichor.Report, by_name: bool, as_json: bool) -> bool 
 }
 
 /// Takes one batch from the whole home folder, after one question.
-priv fn clean(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn clean(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.sys.IoError, ichor.NotDirectory } {
     if !person_present() {
         std.sys.Stdio.eprintln("clean needs a person at a terminal. to only look, use: ichor scan")
         return 1
@@ -260,7 +260,7 @@ priv fn clean(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
 }
 
 /// Saves the batch a clean would take, so that a person can look at it before it is carried out.
-priv fn plan(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+priv fn plan(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves } fails { std.sys.IoError, ichor.NotDirectory } {
     let home = ichor.home_folder()
     if home == "" || home == "/" {
         std.sys.Stdio.eprintln("it isn't clear where your home folder is")
@@ -284,7 +284,7 @@ priv fn plan(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys
 }
 
 /// Carries out the saved plan called `id`. Asks nothing, because the person already saw this very batch.
-priv fn clean_planned(id: str, options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError } {
+priv fn clean_planned(id: str, options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.sys.IoError } {
     let home = ichor.home_folder()
     let batch = ichor.take_plan(id, std.sys.Clock.wall(), home) catch {
         ichor.PlanRefused { reason } => {

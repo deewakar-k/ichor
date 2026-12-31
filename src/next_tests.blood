@@ -20,7 +20,7 @@ priv fn items_of(r: Report) -> str {
 }
 
 test "a project shows its dependencies and its build output, and ranks by both" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         add_project("/code/big", 500)?
         add_project("/code/shop", 300)?
         make_build("shop", USES_NEXT, "build-manifest.json", 400)?
@@ -38,7 +38,7 @@ test "a project shows its dependencies and its build output, and ranks by both" 
 test "build output counts without dependencies, from a build or from dev" {
     let cases = [(USES_NEXT, "build-manifest.json"), (USES_NEXT, "dev/build-manifest.json"), ("{\"devDependencies\":{\"next\":\"1\"}}", "build-manifest.json")].to_vec()
     for (manifest, marker) in cases {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             make_build("app", manifest, marker, 40)?
             let r = report_on("/code")?
             assert items_of(r) == "app/.next next_output 40" && r.protected.is_empty()
@@ -56,7 +56,7 @@ test "a lookalike is protected, says why, and isn't counted" {
         (USES_NEXT, "", "no next.js build inside"),
     ]
     for (manifest, marker, why) in cases {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             make_build("app", manifest, marker, 40)?
             let r = report_on("/code")?
             assert r.items.is_empty() && r.measured_bytes == 0 && r.protected.len() == 1
@@ -66,12 +66,12 @@ test "a lookalike is protected, says why, and isn't counted" {
 }
 
 test "a marker that isn't a file proves nothing, and a linked .next isn't followed" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_build("app", USES_NEXT, "", 40)?
         std.sys.Fs.make_dir_all("/code/app/.next/build-manifest.json")?
         assert report_on("/code")?.items.is_empty()
     }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_build("app", USES_NEXT, "build-manifest.json", 40)?
         std.sys.Fs.rename("/code/app/.next", "/outside")?
         std.sys.Fs.symlink("/outside", "/code/app/.next")?
@@ -80,7 +80,7 @@ test "a marker that isn't a file proves nothing, and a linked .next isn't follow
 }
 
 test "projects copied into build output aren't listed on their own" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_build("app", USES_NEXT, "build-manifest.json", 40)?
         add_project("/code/app/.next/standalone", 100)?
         assert items_of(report_on("/code")?).starts_with("app/.next next_output ") && report_on("/code")?.items.len() == 1
@@ -88,12 +88,12 @@ test "projects copied into build output aren't listed on their own" {
 }
 
 test "build output that can't be read in full is incomplete, and a fresh build makes the project recent" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         make_build("app", USES_NEXT, "build-manifest.json", 40)?
         touch("/code/app/.next/static/page.js", 9)?
         assert change_date("app") == "1970-01-10T00:00:00Z"
         std.sys.Fs.make_dir_all("/code/app/.next/locked")?
-        provide { LockedInReport } {
+        provide { LockedInReport, OneByOne } {
             let r = report_on("/code")?
             assert !r.complete && !r.items[0].complete && r.issues[0].path == "app/.next/locked"
         }
@@ -102,7 +102,7 @@ test "build output that can't be read in full is incomplete, and a fresh build m
 
 test "a build saved in git is somebody's, and stays" {
     for (project, listed) in [("/code/app", "app/.next/static/page.js"), ("/code/app", "app/.next"), ("/code/caf\u{e9}", "cafe\u{301}/.next/BUILD_ID")] {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             make_build(std.path.file_name(project) ?? "", USES_NEXT, "build-manifest.json", 40)?
             add_repository("/code", index_of([listed.clone()]))?
             let r = report_on("/code")?

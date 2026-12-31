@@ -29,6 +29,9 @@ priv fn tool_evidence(path: str, place: str) -> Vec<str> needs { std.sys.Fs } fa
         }
         if path == YARN_BERRY_CACHE && is_yarn_zip(entry) { return [entry.name.clone()] }
         if path == PNPM_CACHE && is_pnpm_lookup(entry) { return [entry.name.clone()] }
+        if path == PNPM_CACHE && is_versioned(entry.name, "v") {
+            for e in within { if is_pnpm_metadata(e) { return ["${entry.name}/${e.name}"] } }
+        }
         if path == PNPM_STORE && is_versioned(entry.name, "v") && holds(within, "files", .Dir) && holds(within, "index", .Dir) { return ["${entry.name}/files", "${entry.name}/index"] }
         if path == PIP_CACHE && entry.name.starts_with("http") && is_pip_shelf(entry) {
             for e in within { if e.kind == .Dir && is_number(e.name, true) { return [entry.name.clone()] } }
@@ -47,7 +50,14 @@ priv fn tool_strays(path: str, place: str, tool: str) -> Vec<Stray> needs { std.
         }
     }
     if path == YARN_BERRY_CACHE { let _ = sorted_out(place, tool, { e => is_yarn_zip(e) }, mut strays) }
-    if path == PNPM_CACHE { let _ = sorted_out(place, tool, { e => is_pnpm_lookup(e) }, mut strays) }
+    if path == PNPM_CACHE {
+        for shelf in sorted_out(place, tool, { e => is_pnpm_lookup(e) || (e.kind == .Dir && (is_versioned(e.name, "v") || e.name == "dlx")) || (e.kind == .File && e.name == "lockfile-verified.jsonl") }, mut strays) {
+            let name = std.path.file_name(shelf) ?? ""
+            if is_versioned(name, "v") { let _ = sorted_out(shelf, tool, { e => is_pnpm_metadata(e) }, mut strays) }
+            // Tools run once with `pnpm dlx`, each in a folder named after a checksum.
+            if name == "dlx" { let _ = sorted_out(shelf, tool, { e => e.kind == .Dir && e.name.len() >= 32 && is_number(e.name, true) }, mut strays) }
+        }
+    }
     if path == UV_CACHE { let _ = sorted_out(place, tool, { e => is_uv_shelf(e) || (e.kind == .File && (e.name == "CACHEDIR.TAG" || e.name == ".gitignore" || e.name == ".lock")) }, mut strays) }
     if path == PIP_CACHE { for shelf in sorted_out(place, tool, { e => is_pip_shelf(e) }, mut strays) { add_pip_strays(shelf, tool, mut strays) } }
     if path == CARGO_REGISTRY {
@@ -118,6 +128,8 @@ priv fn is_yarn_zip(e: std.sys.DirEntry) -> bool {
     let parts = name.split("-")
     parts.len() > 2 && parts[parts.len() - 2].len() == 10 && is_number(parts[parts.len() - 2], true) && parts[parts.len() - 1] != "" && is_number(parts[parts.len() - 1], true)
 }
+
+priv fn is_pnpm_metadata(e: std.sys.DirEntry) -> bool { e.kind == .Dir && (e.name == "metadata" || e.name == "metadata-full" || e.name == "metadata-ff") }
 
 /// Like `metadata-v1.3`.
 priv fn is_pnpm_lookup(e: std.sys.DirEntry) -> bool {

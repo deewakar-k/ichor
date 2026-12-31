@@ -2,9 +2,9 @@ Package {
     name: "ichor.cli"
     version: "0.1.0"
     entry: "ichor.cli.main"
-    caps: [.Clock, .Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio]
     deps: [
-        Dep { name: "ichor", caps: [.Clock, .Env, .Fs, .Stdio] }
-        Dep { name: "ichor.trash", caps: [.Clock, .Env, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "ichor", caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio] }
+        Dep { name: "ichor.trash", caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio], allow_ffi: true }
     ]
 }

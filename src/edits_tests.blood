@@ -21,7 +21,7 @@ priv fn put(path: str, second: i64, text: str) needs { std.sys.Fs } fails { std.
 }
 
 priv fn edits() -> str needs { std.sys.Fs } {
-    provide { Dated } {
+    provide { Dated, OneByOne } {
         try {
             std.text.join([std.path.relative(MODULES, p) for p in find_edits(MODULES)?], " ")
         } catch { std.sys.IoError { .. } | NotDirectory { .. } => "failed" }
@@ -29,7 +29,7 @@ priv fn edits() -> str needs { std.sys.Fs } {
 }
 
 test "files written with their package are not edits, one written later is" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         put("react/package.json", 0, "{}")?
         put("react/index.js", 1, "x")?
         put("react/lib/slow.js", 60, "x")?
@@ -48,7 +48,7 @@ test "files written with their package are not edits, one written later is" {
 }
 
 test "scoped, nested and pnpm packages are each compared with themselves" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         for (name, at) in [("@babel/core", 0i64), ("@babel/parser", 5_000), ("react/node_modules/tiny", 9_000), (".pnpm/vue@3.0.0/node_modules/vue", 20_000)] {
             put("$name/package.json", at, "{}")?
             put("$name/index.js", at, "x")?
@@ -61,7 +61,7 @@ test "scoped, nested and pnpm packages are each compared with themselves" {
 }
 
 test "a changed permission or an old date alone is not an edit" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         put("react/package.json", 0, "{}")?
         put("react/cli.chmod", 0, "x")?
         put("react/old.restored", -900_000, "x")?
@@ -71,7 +71,7 @@ test "a changed permission or an old date alone is not an edit" {
 
 test "packages that finish their own setup get ten minutes, and no more" {
     for setup in ["install", "preinstall", "postinstall"] {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             put("esbuild/package.json", 0, "{\"scripts\":{\"$setup\":\"node install.js\"}}")?
             put("esbuild/bin/esbuild", 600, "x")?
             assert edits() == ""
@@ -80,13 +80,13 @@ test "packages that finish their own setup get ten minutes, and no more" {
         }
     }
     for manifest in ["{\"scripts\":{\"test\":\"x\"}}", "{\"scripts\":7}", "broken"] {
-        provide { std.sys.MemFs } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
             put("odd/package.json", 0, manifest)?
             put("odd/index.js", 300, "x")?
             assert edits() == "odd/index.js"
         }
     }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         put("native/package.json", 0, "{}")?
         put("native/binding.gyp", 0, "{}")?
         put("native/build/addon.node", 500, "x")?
@@ -95,7 +95,7 @@ test "packages that finish their own setup get ten minutes, and no more" {
 }
 
 test "caches that tools rewrite all the time are not edits" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         for folder in [".cache/babel", ".vite/deps", ".vite-temp", ".prisma/client", ".bin"] {
             put("$folder/first.js", 0, "x")?
             put("$folder/later.js", 90_000, "x")?
@@ -105,9 +105,9 @@ test "caches that tools rewrite all the time are not edits" {
 }
 
 test "an edited package stops a plan and is named" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
         install()?
         put("react/lib/index.js", 90_000, "my fix")?
-        provide { Dated } { assert strays() == "react/lib/index.js: changed after it was installed" }
+        provide { Dated, OneByOne } { assert strays() == "react/lib/index.js: changed after it was installed" }
     }
 }

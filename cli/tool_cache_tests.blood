@@ -11,7 +11,7 @@ priv fn files_of(cache: str) -> Vec<str> {
     match cache {
         "Library/Caches/Yarn" => ["v6/npm-is-odd-3.0.1-$SHA-integrity/node_modules/is-odd/index.js", "v6/npm-left-7.0.0-$SHA/x", "v6/.tmp/half-done"],
         ".yarn/berry/cache" => ["@types-node-npm-24.0.0-bece872c13-10c0.zip", "left-https-5f2a79c53e-10c0.zip", "old-npm-1.0.0-bece872c13-8.zip"],
-        "Library/Caches/pnpm" => ["metadata-v1.3/registry.npmjs.org/is-odd.json", "metadata-v1.3/registry.npmjs.org/@types/node.json"],
+        "Library/Caches/pnpm" => ["metadata-v1.3/registry.npmjs.org/is-odd.json", "metadata-v1.3/registry.npmjs.org/@types/node.json", "v12/metadata/registry.npmjs.org/x.json", "v12/metadata-full/registry.npmjs.org/x.json", "lockfile-verified.jsonl", "dlx/$SUM/198f-b2/node_modules/x/index.js"],
         "Library/pnpm/store" => ["v10/files/0a/$SUM", "v10/index/0a/$SUM-is-odd@3.0.1.json"],
         ".cache/uv" => ["CACHEDIR.TAG", ".gitignore", ".lock", "archive-v0/iz3xjjdzr7za9nd7mft3dmob/six.py", "simple-v28/pypi/six.rkyv"],
         "Library/Caches/pip" => ["http-v2/6/0/a/b/c/60abc0", "http-v2/6/0/a/b/c/60abc0.body", "selfcheck/5fafc775", "wheels/07/8b/c0/c04f/six-1.17.0-py2.py3-none-any.whl", "wheels/07/8b/c0/c04f/origin.json"],
@@ -40,14 +40,14 @@ priv fn add_tool_cache(home: str, cache: str) needs { std.sys.Fs } fails { std.s
 }
 
 /// The one cache in the scan, or `None` when it wasn't counted.
-priv fn only_cache() -> Option<ichor.ReportItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+priv fn only_cache() -> Option<ichor.ReportItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
     for i in scanned()?.items { if i.kind == "package_cache" { return .Some(i.clone()) } }
     .None
 }
 
 test "every tool's cache is found, cleaned and put back, and what sits beside it stays" {
     for (tool, cache) in CLEANABLE {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             std.sys.write_text("/Users/me/$cache/.DS_Store", "")?
@@ -63,7 +63,7 @@ test "every tool's cache is found, cleaned and put back, and what sits beside it
 }
 
 test "all of them together still ask one question" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_bun_cache("/Users/me")?
@@ -80,7 +80,7 @@ test "all of them together still ask one question" {
 
 test "pnpm's store and go's modules are shown and never moved" {
     for (tool, cache) in ONLY_SHOWN {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             let .Some(item) = only_cache()? else { assert false; return }
@@ -94,7 +94,7 @@ test "anything a tool didn't name keeps its cache where it is" {
     let cases: Vec<(str, str)> = [
         ("Library/Caches/Yarn", "notes.txt"), ("Library/Caches/Yarn", "v6/photos/a.jpg"), ("Library/Caches/Yarn", "v6/npm-mine/x"), ("Library/Caches/Yarn", "v6/npm-is-odd-$SHA.txt"), ("Library/Caches/Yarn", "old/x"), ("Library/Caches/Yarn", "v6/mine-1-$SHA/x"),
         (".yarn/berry/cache", "backup.zip"), (".yarn/berry/cache", "photos-1-2.zip"), (".yarn/berry/cache", "my-old-photos.zip"), (".yarn/berry/cache", "is-odd-npm-3.0.1-93c3c3f41b-10c0.txt"), (".yarn/berry/cache", "photos/a.jpg"), (".yarn/berry/cache", "a-bece872c13-10C0.zip"),
-        ("Library/Caches/pnpm", "notes.txt"), ("Library/Caches/pnpm", "dlx/a/x"), ("Library/Caches/pnpm", "metadata-mine/x"), ("Library/Caches/pnpm", "metadata-v"),
+        ("Library/Caches/pnpm", "notes.txt"), ("Library/Caches/pnpm", "dlx/mine/x"), ("Library/Caches/pnpm", "dlx/notes.txt"), ("Library/Caches/pnpm", "v12/photos/x"), ("Library/Caches/pnpm", "v12/metadata-notes"), ("Library/Caches/pnpm", "version/x"), ("Library/Caches/pnpm", "metadata-mine/x"), ("Library/Caches/pnpm", "metadata-v"),
         (".cache/uv", "notes.txt"), (".cache/uv", "photos/a.jpg"), (".cache/uv", "archive-v/x"), (".cache/uv", "My-v0/x"), (".cache/uv", "-v0/x"), (".cache/uv", "notes-vacation/x"),
         ("Library/Caches/pip", "notes.txt"), ("Library/Caches/pip", "photos/a.jpg"), ("Library/Caches/pip", "http-v2/6/mine.txt"), ("Library/Caches/pip", "http-v2/6/0/60abc0.txt"), ("Library/Caches/pip", "selfcheck/notes"), ("Library/Caches/pip", "wheels/07/notes.txt"), ("Library/Caches/pip", "wheels/mine/six.whl"),
         (".cargo/registry", "notes.txt"), (".cargo/registry", "mine/x"), (".cargo/registry", "src/mine/x"), (".cargo/registry", "src/mine01949cf8c6b5b557f/a-1/x"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/notes.txt"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/mycode/lib.rs"), (".cargo/registry", "cache/index.crates.io-1949cf8c6b5b557f/x.zip"), (".cargo/registry", "cache/index.crates.io-1949cf8c6b5b557/x.crate"),
@@ -102,7 +102,7 @@ test "anything a tool didn't name keeps its cache where it is" {
         ("Library/Caches/go-build", "fuzz/x/f/FuzzX/12ab"), ("Library/Caches/go-build", "notes.txt"), ("Library/Caches/go-build", "0/x"), ("Library/Caches/go-build", "000/$SUM-a"), ("Library/Caches/go-build", "00/zz${SUM[2..64]}-a"), ("Library/Caches/go-build", "00/notes"), ("Library/Caches/go-build", "00/$SUM-x"), ("Library/Caches/go-build", "00/$SHA-a"),
     ]
     for (cache, extra) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             put("/Users/me/$cache/$extra", "x")?
@@ -120,7 +120,7 @@ test "a link inside, even with a fitting name, keeps the cache where it is" {
         ("Library/Caches/pip", "http"), ("Library/Caches/pip", "http-v2/6/ab"), (".cargo/registry", "src/x-1949cf8c6b5b557f"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/x-1.0.0"), ("Library/Caches/go-build", "01"), ("Library/Caches/go-build", "00/$SUM-d"),
     ]
     for (cache, link) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             put("/Users/me/photos/a.jpg", "x")?
@@ -133,11 +133,11 @@ test "a link inside, even with a fitting name, keeps the cache where it is" {
 
 test "the right place without the tool's own mark isn't counted" {
     let cases: Vec<(str, str, str)> = [
-        ("Library/Caches/Yarn", "v6", "photos"), (".yarn/berry/cache", "", ""), ("Library/pnpm/store", "v10/index", "v10/pictures"), ("Library/Caches/pnpm", "metadata-v1.3", "photos"), (".cache/uv", "CACHEDIR.TAG", "tag"),
+        ("Library/Caches/Yarn", "v6", "photos"), (".yarn/berry/cache", "", ""), ("Library/pnpm/store", "v10/index", "v10/pictures"), ("Library/Caches/pnpm", "", ""), (".cache/uv", "CACHEDIR.TAG", "tag"),
         ("Library/Caches/pip", "http-v2", "photos"), (".cargo/registry", "CACHEDIR.TAG", "tag"), ("Library/Caches/go-build", "README", "readme.txt"), ("Library/Caches/go-build", "00", "photos"), ("go/pkg/mod", "cache/download", "cache/photos"),
     ]
     for (cache, from, to) in cases {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             if from == "" {
@@ -148,7 +148,7 @@ test "the right place without the tool's own mark isn't counted" {
         }
     }
     for cache in [".cache/uv", ".cargo/registry"] {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             std.sys.write_text("/Users/me/$cache/CACHEDIR.TAG", "a list of my tags")?
@@ -159,7 +159,7 @@ test "the right place without the tool's own mark isn't counted" {
 
 test "a cache reached through a link is named, never followed" {
     for (_, cache) in CLEANABLE {
-        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/outside", cache)?
             let top = cache.split("/")[0]
@@ -168,5 +168,24 @@ test "a cache reached through a link is named, never followed" {
             // Only the one that is there, not every place a cache could be.
             assert say("scan --verbose", "")?.1.contains("\nnot counted:\n  ~/$cache  a link, so ichor didn't follow it\n\n")
         }
+    }
+}
+
+/// Refuses to look into what clean never takes.
+priv layer ShownOnlyClosed: std.sys.Fs needs { std.sys.Fs } {
+    fn list_lossless(dir: str) -> std.os.DirListing fails { std.sys.IoError } {
+        for (_, cache) in ONLY_SHOWN { if dir.starts_with("/Users/me/$cache") { fail std.sys.io(.Denied, dir) } }
+        std.sys.Fs.list_lossless(dir)?
+    }
+    ..
+}
+
+test "the short pages don't measure pnpm's store or go's modules" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+        set_up()?
+        for (_, cache) in ONLY_SHOWN { add_tool_cache("/Users/me", cache)? }
+        provide { ShownOnlyClosed, ichor.OneByOne } { provide { PretendTrash } {
+            assert say("scan", "")?.0 == 0 && say("clean", "n\n")?.0 == 1 && say("scan --verbose", "")?.0 == 3
+        } }
     }
 }
