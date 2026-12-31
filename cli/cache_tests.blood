@@ -24,18 +24,6 @@ test "npm's cache is listed beside project storage, and nothing else in its fold
         std.sys.Fs.make_dir_all("/Users/me/.npm/_logs")?
         std.sys.write_text("/Users/me/.npm/_logs/today.log", "private")?
         std.sys.write_text("/Users/me/.npmrc", "secret")?
-        assert say("scan", "")? == (0, """
-  12 bytes  package caches        npm, left alone
-   4 bytes  project dependencies  2 projects, all left alone
-
-searched: ~/code
-elsewhere: ichor scan <folder>
-left alone: 16 bytes in 3 items
-see why: ichor scan --verbose
-
-nothing eligible - <0.1s
-
-""")
         assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago  in use right now\n")
         let item = scanned()?.items[0].clone()
         assert item.kind == "package_cache" && item.path == ".npm/_cacache" && item.owner == "npm" && item.bytes == 12
@@ -49,7 +37,7 @@ test "a named folder never pulls in the home folder's caches" {
         set_up()?
         add_npm_cache("/Users/me")?
         add_npm_cache("/Users/me/code")?
-        for folder in ["/Users/me/code", "/Users/me"] { assert !say("scan $folder", "")?.1.contains("package caches") }
+        for folder in ["/Users/me/code", "/Users/me"] { assert !say("scan $folder --verbose", "")?.1.contains("package caches") }
         assert scanned()?.items.len() == 3
     }
 }
@@ -60,7 +48,7 @@ test "a cache folder without npm's own folders inside isn't counted" {
             set_up()?
             add_npm_cache("/Users/me")?
             std.sys.Fs.rename("$CACHE/$missing", "$CACHE/holiday photos")?
-            let (status, out) = say("scan", "")?
+            let (status, out) = say("scan --verbose", "")?
             assert status == 0 && !out.contains("package caches")
             assert out.contains("\nnot counted:\n  ~/.npm/_cacache  it doesn't look like npm's cache\n")
         }
@@ -74,7 +62,7 @@ test "a cache that is a link, or reached through one, is named and never followe
             add_npm_cache("/outside")?
             if link != ".npm" { std.sys.Fs.make_dir_all("/Users/me/.npm")? }
             std.sys.Fs.symlink("/outside/$link", "/Users/me/$link")?
-            let (status, out) = say("scan", "")?
+            let (status, out) = say("scan --verbose", "")?
             assert status == 0 && !out.contains("package caches")
             assert out.contains("\n  ~/.npm/_cacache  a link, so ichor didn't follow it\n")
         }
@@ -105,13 +93,13 @@ test "a cache that can't be read makes the scan partial" {
         add_npm_cache("/Users/me")?
         std.sys.Fs.make_dir_all("$CACHE/content-v2/locked")?
         provide { LockedCache } { provide { PretendTrash } {
-            let (status, out) = say("scan", "")?
-            assert status == 3 && out.contains("  12 bytes  package caches        npm, left alone  incomplete\n") && out.contains("\nleft alone: 16 bytes in 3 items\n") && out.contains("\nnothing eligible in what could be read - ")
+            let (status, out) = say("scan --verbose", "")?
+            assert status == 3 && out.contains("  12 bytes  ~/.npm/_cacache  unknown  couldn't be fully read\n") && out.contains("\nleft alone: 16 bytes in 3 items\n") && out.contains("\nnothing to clean in what could be read - ")
             assert out.contains("\n  ~/.npm/_cacache/content-v2/locked: permission denied\n")
         } }
         provide { NoCache } { provide { PretendTrash } {
-            let (status, out) = say("scan", "")?
-            assert status == 3 && out.contains("\nnothing eligible in what could be read - ") && out.contains("\n  ~/.npm/_cacache: permission denied\n")
+            let (status, out) = say("scan --verbose", "")?
+            assert status == 3 && out.contains("\nnothing to clean in what could be read - ") && out.contains("\n  ~/.npm/_cacache: permission denied\n")
         } }
     }
 }
@@ -136,7 +124,7 @@ test "clean moves npm's cache and nothing beside it, and undo brings it back" {
         assert !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("/Users/me/.Trash/.npm/content-v2/sha512/aa/0f/c0ffee")?
         assert std.sys.Fs.read_text("/Users/me/.npmrc")? == "login" && std.sys.Fs.exists("/Users/me/.npm/_logs/today.log")?
         assert say("undo", "")?.0 == 0 && std.sys.Fs.read_text("$CACHE/index-v5/bb/1e/beef")? == "xx"
-        assert say("clean", "n\n")?.1.contains("  13 bytes  package caches        npm, downloads again when needed\n")
+        assert say("clean", "n\n")?.1.contains("  13 bytes  package caches\n")
     }
 }
 
@@ -148,7 +136,7 @@ test "undo leaves the cache npm has made since alone" {
         std.sys.Env.Test.set("NO_COLOR", "1")
         assert say("clean", "y\n")?.0 == 0
         add_npm_cache("/Users/me")?
-        assert say("undo", "")? == (1, "skipped:\n  ~/.npm/_cacache  there is a new one in its place. the old one is still in the trash\n\nnothing put back.\n")
+        assert say("undo", "")? == (1, "skipped:\n  ~/.npm/_cacache  there is a new one in its place. the old one is still in the trash\n\nnothing put back\n")
     }
 }
 

@@ -170,11 +170,11 @@ pub fn receipt_page(receipt: Receipt, s: Style, home: str) -> str {
     if receipt.problem is .Some(_) { push_noted(mut out, "moved to the trash", places, s, home) }
     push_trouble(mut out, receipt, "failed, and still where it was", s, home)
     if moved == 0 {
-        out.push(if unsure(receipt) { UNSURE } else { "nothing moved.\n" })
+        out.push(if unsure(receipt) { UNSURE } else { "nothing moved\n" })
         return out
     }
-    out.push("${label("moved", s)} ${paint(s, .Key, human_size(receipt.moved_bytes))} in ${counted(moved, "item")}\n\n")
-    out.push("run ichor undo to put it back. the space is free once you empty the trash.\n")
+    out.push("${paint(s, .Key, human_size(receipt.moved_bytes))} moved to the trash\n\n")
+    out.push("${paint(s, .Dim, "empty the trash to free the space. to undo: ichor undo")}\n")
     out
 }
 

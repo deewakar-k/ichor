@@ -52,7 +52,7 @@ test "looking: a scan, for people and for programs" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         let (listed, list) = say("scan /Users/me/code", "")?
-        assert listed == 0 && list == "  4 bytes  project dependencies  2 projects, all left alone\n\nsearched: /Users/me/code\nleft alone: 4 bytes in 2 items\nsee why: ichor scan --verbose\n\nnothing eligible - <0.1s\n"
+        assert listed == 0 && list == "nothing to clean\n\n4 bytes left alone. see why: ichor scan --verbose\n"
         let (_, list_json) = say("scan /Users/me/code --json", "")?
         assert std.json.decode<ichor.Report>(list_json)?.items.len() == 2
         assert std.sys.Fs.exists(APP)? && !std.sys.Fs.exists("/Users/me/Library")?
@@ -66,14 +66,7 @@ test "undo puts the last clean back without asking, and only once" {
             set_up()?
             assert say("undo", "")? == (1, "nothing has been cleaned yet\n")
             assert say("clean", "y\n")?.0 == 0 && !std.sys.Fs.exists(APP)?
-            assert say("undo", typed)? == (0, """
-put back:
-  2 bytes  ~/code/clients/chat/node_modules
-  2 bytes  ~/code/app/node_modules
-
-4 bytes back in place - 2 items
-
-""")
+            assert say("undo", typed)? == (0, "4 bytes put back\n")
             assert std.sys.Fs.exists("$APP/react/package.json")? && std.sys.Fs.exists("/Users/me/code/clients/chat/node_modules/react")?
             assert say("undo", typed)? == (1, "the last clean was already undone\n")
             assert std.sys.Fs.exists("$APP/react/package.json")?
@@ -86,17 +79,8 @@ test "undo never replaces something new, says so, and can finish later" {
         set_up()?
         assert say("clean", "y\n")?.0 == 0
         std.sys.Fs.make_dir_all("$APP/installed-again")?
-        assert say("undo", "")? == (3, """
-put back:
-  2 bytes  ~/code/clients/chat/node_modules
-
-skipped:
-  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash
-
-2 bytes back in place - 1 item
-
-""")
-        assert say("undo", "")? == (1, "skipped:\n  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash\n\nnothing put back.\n")
+        assert say("undo", "")? == (3, "skipped:\n  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash\n\n2 bytes put back\n")
+        assert say("undo", "")? == (1, "skipped:\n  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash\n\nnothing put back\n")
         assert std.sys.Fs.exists("$APP/installed-again")? && std.sys.Fs.exists("/Users/me/.Trash/app/react")?
         std.sys.Fs.rename(APP, "/Users/me/aside")?
         assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$APP/react/package.json")?
@@ -122,7 +106,7 @@ test "nothing you can type moves what may be yours" {
             set_up()?
             std.sys.write_text("$APP/photo.jpg", "x")?
             let (_, out) = say("clean", typed)?
-            assert out.contains("move 1 item to the trash?") && std.sys.Fs.exists("$APP/photo.jpg")?
+            assert out.starts_with("2 bytes can be cleaned\n") && std.sys.Fs.exists("$APP/photo.jpg")?
         }
     }
 }
@@ -158,7 +142,7 @@ test "an incomplete scan exits 3 and names what it missed" {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
-            let (status, out) = say("scan /Users/me/code", "")?
+            let (status, out) = say("scan /Users/me/code --verbose", "")?
             assert status == 3 && out.contains("1 item couldn't be read. totals cover only what was checked.\n  locked: permission denied\n")
         } }
     }
@@ -249,7 +233,7 @@ test "when the trash refuses, nothing moved and the exit status is 1" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, RefusingTrash } {
         set_up()?
         let (status, out) = say("clean", "y\n")?
-        assert status == 1 && out.ends_with("\nnothing moved.\n") && std.sys.Fs.exists(APP)?
+        assert status == 1 && out.ends_with("\nnothing moved\n") && std.sys.Fs.exists(APP)?
     }
 }
 
@@ -259,8 +243,7 @@ test "a project that couldn't be read in full can't be cleaned" {
         std.sys.Fs.make_dir_all("$APP/react/locked")?
         provide { Locked } { provide { PretendTrash } {
             let (_, out) = say("clean", "y\n")?
-            assert out.contains("\n2 bytes eligible - 1 item - ") && !out.contains("at least")
-            assert out.contains("move 1 item to the trash?") && out.contains("\n  ~/code/app/node_modules/react/locked: permission denied\n")
+            assert out.starts_with("2 bytes can be cleaned\n") && !out.contains("at least")
             assert std.sys.Fs.exists(APP)?
         } }
     }
@@ -280,11 +263,11 @@ test "names can't send commands to the terminal" {
         std.sys.Fs.rename("/Users/me/code/clients", "/Users/me/code/cl\u{1b}[2J")?
         std.sys.Fs.make_dir_all("/Users/me/code/\u{1b}[2J/locked")?
         provide { Locked } { provide { PretendTrash } {
-            for command in ["scan /Users/me/code", "scan --verbose", "clean", "clean --verbose", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J"] {
+            for command in ["scan /Users/me/code", "scan /Users/me/code --verbose", "scan --verbose", "clean", "clean --verbose", "scan /\u{1b}[2J", "\u{1b}[2J", "clean \u{1b}[2J"] {
                 assert !say(command, "")?.1.contains("\u{1b}")
             }
             let (_, cleaned) = say("clean", "y\n")?
-            assert cleaned.contains("moved: ") && !cleaned.contains("\u{1b}")
+            assert cleaned.contains(" moved to the trash\n") && !cleaned.contains("\u{1b}")
         } }
     }
 }

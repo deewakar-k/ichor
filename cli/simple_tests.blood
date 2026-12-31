@@ -1,0 +1,57 @@
+/// What people see without asking for details: one number first, and nothing that isn't about it.
+namespace ichor.cli
+
+test "scan, clean and undo in as few words as possible" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        add_app("/Users/me/code/album")?
+        std.sys.write_text("/Users/me/code/album/node_modules/wedding.jpg", "12345")?
+        let list = "16 bytes can be cleaned\n\n  12 bytes  package caches\n   4 bytes  old project packages\n"
+        assert say("scan", "")? == (0, "$list\nrun ichor clean\n") && say("", "")? == say("scan", "")?
+        // Cleaning always covers the whole home folder, so a scan of one folder doesn't lead there.
+        assert say("scan /Users/me/code", "")? == (0, "4 bytes can be cleaned\n\n  4 bytes  old project packages\n")
+        assert say("clean", "n\n")? == (1, "$list\nmove to the trash? [y/N] \nnothing moved\n")
+        assert say("clean", "y\n")? == (0, "$list\nmove to the trash? [y/N] \n16 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
+        assert say("scan", "")? == (0, "nothing to clean\n\n7 bytes left alone. see why: ichor scan --verbose\n")
+        assert say("clean", "")? == say("scan", "")?
+        assert say("undo", "")? == (0, "16 bytes put back\n")
+    }
+}
+
+test "an empty home is one line and one hint" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        std.sys.Env.Test.set("HOME", "/Users/me")
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Fs.make_dir_all("/Users/me/code/empty")?
+        assert say("scan", "")? == (0, "nothing found\n\nlook somewhere else: ichor scan <folder>\n")
+        std.sys.Fs.make_dir_all("/Users/me/code/empty/node_modules")?
+        assert say("scan", "")? == (0, "nothing found\n\nsee what was skipped: ichor scan --verbose\n")
+    }
+}
+
+test "what couldn't be read is one line, and --verbose names it" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+        set_up()?
+        std.sys.Fs.make_dir_all("/Users/me/code/locked")?
+        provide { Locked } { provide { PretendTrash } {
+            let missed = "1 item couldn't be read, so there may be more. see which: ichor scan --verbose\n"
+            assert say("scan", "")? == (3, "4 bytes can be cleaned\n\n  4 bytes  old project packages\n\nrun ichor clean\n$missed")
+            assert say("clean", "n\n")?.1.ends_with(missed)
+            let text = say("scan --verbose", "")?.1
+            assert text.contains("at least 4 bytes can be cleaned") && text.ends_with("\n  ~/code/locked: permission denied\n")
+            assert say("clean", "y\n")?.0 == 0
+            assert say("scan", "")? == (3, "nothing found in what could be read\n\nlook somewhere else: ichor scan <folder>\n$missed")
+        } }
+    }
+}
+
+test "undo and clean still explain anything that didn't go to plan" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        assert say("clean", "y\n")?.0 == 0
+        std.sys.Fs.make_dir_all("$APP/installed-again")?
+        assert say("undo", "")? == (3, "skipped:\n  ~/code/app/node_modules  there is a new one in its place. the old one is still in the trash\n\n2 bytes put back\n")
+    }
+}

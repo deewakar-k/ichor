@@ -4,18 +4,34 @@ namespace ichor
 /// A name wider than this doesn't widen the column, so one long name can't push every note away.
 const NAME_COLUMN_MAX: u64 = 60
 
-/// `report` for a person to read, after a scan that took `took_ms`. Names are never cut short.
-pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
-    let out = ""
-    if !report.items.is_empty() {
-        push_groups(mut out, report, s, false)
-        out.push("\n")
+/// The answer in as few words as possible: how much clean would take, and from what. Everything else
+/// is one step away, in `details`.
+pub fn Report.summary(report: Report, s: Style) -> str {
+    let batch = only(report, false)
+    let within = if report.complete { "" } else { " in what could be read" }
+    if report.items.is_empty() {
+        let hint = if report.protected.is_empty() { "look somewhere else: ichor scan <folder>" } else { "see what was skipped: ichor scan --verbose" }
+        return "nothing found$within\n\n${paint(s, .Dim, hint)}\n"
     }
-    push_ending(mut out, report, s, took_ms, true)
+    if batch.items.is_empty() {
+        return "nothing to clean$within\n\n${paint(s, .Dim, "${human_size(report.measured_bytes)} left alone. see why: ichor scan --verbose")}\n"
+    }
+    let out = "${paint(s, .Key, human_size(batch.measured_bytes))} can be cleaned\n\n"
+    let groups = groups_in(batch)
+    let widest: u64 = 0
+    for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
+    for g in groups {
+        let size = human_size(g.bytes)
+        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${paint(s, .Dim, short_name(g.kind))}\n")
+    }
     out
 }
 
-/// The same as `summary`, with every path listed under its kind.
+/// Whether to point to `ichor clean` after the summary. Cleaning always covers the whole home folder, so
+/// a scan of one named folder doesn't lead there.
+pub fn Report.leads_to_clean(report: Report) -> bool { !searched_everything(report) && !only(report, false).items.is_empty() }
+
+/// Every path under its kind, with what ichor knows about it.
 pub fn Report.details(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64) -> str {
     let out = ""
     for g in groups_in(report) {
@@ -23,13 +39,12 @@ pub fn Report.details(report: Report, s: Style, now: std.time.Timestamp, took_ms
         push_items(mut out, report, [i.clone() for i in report.items if i.kind == g.kind], s, now, false)
         out.push("\n")
     }
-    push_ending(mut out, report, s, took_ms, false)
+    push_ending(mut out, report, s, took_ms)
     out
 }
 
-/// What was left out, where ichor looked, and the totals. `reasons_hidden` when the page above didn't
-/// already say why things are left alone.
-priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64, reasons_hidden: bool) {
+/// What was left out, where ichor looked, and the totals.
+priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
     if !report.protected.is_empty() {
         out.push("${label("not counted", s)}\n")
         let column = name_column([report.shown(f.path) for f in report.protected])
@@ -41,21 +56,13 @@ priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64, reason
     out.push("${label("searched", s)} ${if places == "" { "none of the usual code folders are in your home folder" } else { places }}\n")
     if !everything || report.items.is_empty() { out.push("${label("elsewhere", s)} ichor scan <folder>\n") }
     let left = only(report, true)
-    let nothing = only(report, false).items.is_empty()
-    if !left.items.is_empty() {
-        push_left_alone(mut out, left, s)
-        if nothing && reasons_hidden { push_see_why(mut out, s) }
-    }
+    if !left.items.is_empty() { push_left_alone(mut out, left, s) }
     out.push("\n${totals(report, s, took_ms, !report.complete)}\n")
-    // Cleaning always covers the whole home folder, so a scan of one named folder doesn't lead there.
-    if !everything && !nothing { out.push("\nrun ichor clean to continue.\n") }
 }
 
 priv fn push_left_alone(mut out: str, left: Report, s: Style) {
     out.push("${label("left alone", s)} ${human_size(left.measured_bytes)} in ${counted(left.items.len(), "item")}\n")
 }
-
-priv fn push_see_why(mut out: str, s: Style) { out.push("${label("see why", s)} ichor scan --verbose\n") }
 
 /// The closing line: how much clean would take, in how many items, and how long looking took. With
 /// `missed`, there may be more than was seen.
@@ -64,11 +71,11 @@ priv fn totals(report: Report, s: Style, took_ms: u64, missed: bool) -> str {
     let took = paint(s, .Dim, seconds(took_ms))
     let batch = only(report, false)
     if batch.items.is_empty() {
-        let what = if report.items.is_empty() { "nothing found" } else { "nothing eligible" }
+        let what = if report.items.is_empty() { "nothing found" } else { "nothing to clean" }
         return "$what${if missed { " in what could be read" } else { "" }}$dot$took"
     }
     let least = if missed { paint(s, .Warn, "at least ") } else { "" }
-    "$least${paint(s, .Key, human_size(batch.measured_bytes))} eligible$dot${counted(batch.items.len(), "item")}$dot$took"
+    "$least${paint(s, .Key, human_size(batch.measured_bytes))} can be cleaned$dot${counted(batch.items.len(), "item")}$dot$took"
 }
 
 priv fn seconds(took_ms: u64) -> str {
@@ -85,15 +92,8 @@ pub fn Report.shown(report: Report, path: str) -> str {
 /// Whether the whole of `root` was searched, not just the usual folders in it.
 priv fn searched_everything(report: Report) -> bool { report.searched.len() == 1 && report.searched[0] == "." }
 
-/// One line of the list: everything of one kind.
-priv struct Group {
-    kind: str,
-    bytes: u64,
-    /// What the items belong to.
-    owners: Vec<str>,
-    left_alone: u64,
-    complete: bool,
-}
+/// Everything of one kind.
+priv struct Group { kind: str, bytes: u64 }
 
 /// The items by kind, largest kind first. Every item is in exactly one group, so the sizes add up.
 priv fn groups_in(report: Report) -> Vec<Group> {
@@ -101,11 +101,8 @@ priv fn groups_in(report: Report) -> Vec<Group> {
     for item in report.items {
         let at = groups.len()
         for i in 0..groups.len() { if groups[i].kind == item.kind { at = i } }
-        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0, owners: [], left_alone: 0, complete: true }) }
+        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0 }) }
         groups[at].bytes += item.bytes
-        groups[at].owners.push(item.owner.clone())
-        if item.left_alone is .Some(_) { groups[at].left_alone += 1 }
-        groups[at].complete = groups[at].complete && item.complete
     }
     groups.sort_by { a, b => b.bytes.cmp(a.bytes).then(a.kind.cmp(b.kind)) }
     groups
@@ -119,28 +116,8 @@ priv fn kind_name(kind: str) -> str {
     std.text.escape_term_hazards(kind)
 }
 
-/// Whose storage it is: tools by name, projects only by how many. Then how many clean must leave alone.
-priv fn note_on(group: Group) -> str {
-    let whose = if group.kind == PACKAGE_CACHE { std.text.escape_term_hazards(std.text.join(group.owners, ", ")) } else { counted(group.owners.len(), "project") }
-    if group.left_alone == 0 { return whose }
-    if group.left_alone < group.owners.len() { return "$whose, ${group.left_alone} left alone" }
-    "$whose, ${if group.left_alone == 1 { "left alone" } else { "all left alone" }}"
-}
-
-/// One line for each kind. With `costs`, each also says what cleaning it means.
-priv fn push_groups(mut out: str, report: Report, s: Style, costs: bool) {
-    let groups = groups_in(report)
-    let column = name_column([kind_name(g.kind) for g in groups])
-    let widest: u64 = 0
-    for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
-    for g in groups {
-        let size = human_size(g.bytes)
-        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(kind_name(g.kind), column)}  ${paint(s, .Dim, note_on(g))}")
-        if costs && consequence(g.kind) != "" { out.push(paint(s, .Dim, ", ${consequence(g.kind)}")) }
-        if !g.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
-        out.push("\n")
-    }
-}
+/// The same for a list that only holds what clean would take.
+priv fn short_name(kind: str) -> str { if kind == DEPENDENCIES { "old project packages" } else { kind_name(kind) } }
 
 /// One line for each of `items`: size, path and how long ago it was used. With `costs`, each also says
 /// how to get it back.

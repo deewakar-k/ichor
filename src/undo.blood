@@ -115,30 +115,16 @@ priv fn put_back(entry: JournalEntry, landed: str) -> Outcome needs { std.sys.Fs
     .Unclear { reason: "it left the trash, but it isn't in its old place" }
 }
 
-/// Folders an undo names before the rest are only counted.
-const BACK_SHOWN: u64 = 10
-
-/// The receipt of an undo, for a person to read.
+/// The receipt of an undo, for a person to read. Names only what didn't come back.
 pub fn undo_page(receipt: Receipt, s: Style, home: str) -> str {
     let out = ""
-    let back = [l.clone() for l in receipt.lines if l.outcome is .Moved(_)]
-    if !back.is_empty() {
-        out.push("${label("put back", s)}\n")
-        let widest: u64 = 0
-        for line in back { widest = std.num.max(widest, human_size(line.bytes).len()) }
-        for i in 0..std.num.min(back.len(), BACK_SHOWN) {
-            let size = human_size(back[i].bytes)
-            out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${from_home(back[i].path, home)}\n")
-        }
-        if back.len() > BACK_SHOWN { out.push("  ${paint(s, .Dim, "and ${back.len() - BACK_SHOWN} more")}\n") }
-        out.push("\n")
-    }
+    let back = false
+    for line in receipt.lines { if line.outcome is .Moved(_) { back = true } }
     push_trouble(mut out, receipt, "failed, and still in the trash", s, home)
-    if back.is_empty() {
-        out.push(if unsure(receipt) { UNSURE } else { "nothing put back.\n" })
-        return out
+    if back {
+        out.push("${paint(s, .Key, human_size(receipt.moved_bytes))} put back\n")
+    } else {
+        out.push(if unsure(receipt) { UNSURE } else { "nothing put back\n" })
     }
-    let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
-    out.push("${paint(s, .Key, human_size(receipt.moved_bytes))} back in place$dot${counted(back.len(), "item")}\n")
     out
 }

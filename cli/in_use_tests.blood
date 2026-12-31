@@ -18,16 +18,15 @@ test "a project used in the last 30 days is in use, and one day later it isn't" 
     }
 }
 
-test "the short list says how many are left alone, and JSON says why" {
+test "the short list leaves out what is in use, and JSON says why" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         std.sys.Clock.Test.advance(std.time.seconds(5 * 86400))
-        let text = say("scan", "")?.1
-        assert text.starts_with("  12 bytes  package caches        npm\n   4 bytes  project dependencies  2 projects, all left alone\n")
+        assert say("scan", "")?.1.starts_with("12 bytes can be cleaned\n\n  12 bytes  package caches\n\n")
         for i in scanned()?.items { assert i.left_alone == (if i.kind == "package_cache" { .None } else { .Some("in use") }) }
         std.sys.Clock.Test.advance(std.time.seconds(40 * 86400))
-        assert say("scan", "")?.1.contains("project dependencies  2 projects\n")
+        assert say("scan", "")?.1.starts_with("16 bytes can be cleaned\n")
         for i in scanned()?.items { assert i.left_alone is .None }
     }
 }
@@ -39,7 +38,7 @@ test "when ichor can't tell the age, the project is left alone" {
         std.sys.Clock.Test.advance(std.time.seconds(400 * 86400))
         provide { Locked } { provide { PretendTrash } {
             assert say("scan --verbose", "")?.1.contains("  ~/code/app/node_modules           unknown  can't tell if it's in use\n")
-            assert say("scan", "")?.1.contains("  2 projects, 1 left alone\n")
+            assert say("scan", "")?.1.starts_with("2 bytes can be cleaned\n")
         } }
     }
 }
@@ -61,7 +60,7 @@ test "a real scan leaves your own files, build output and unread folders alone" 
             assert text.contains("  ~/code/clients/chat/.next  400 days ago  only shown for now\n")
             assert text.contains("  ~/code/clients/chat/node_modules  400 days ago\n")
             assert text.contains("  ~/code/old/node_modules           unknown  couldn't be fully read\n")
-            assert say("scan", "")?.1.contains("  3 projects, 2 left alone  incomplete\n")
+            assert say("scan", "")?.1.starts_with("2 bytes can be cleaned\n")
         } }
     }
 }

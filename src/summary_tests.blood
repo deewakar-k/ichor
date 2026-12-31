@@ -27,112 +27,75 @@ priv fn uncolored(text: str) -> str {
     out
 }
 
-test "each kind of storage is one line, largest first, and the sizes add up" {
+test "the short list is the total, then one line for each kind, and the sizes add up" {
     let r = sample()
-    r.items = [sample_item("a", "next_output", 4_000_000), sample_item("a", "dependencies", 3_000_000), sample_item("b", "dependencies", 2_000_000), sample_item("c", "dependencies", 90_000)]
-    r.measured_bytes = 9_090_000
-    assert r.summary(plain(), 1_849) == """
-  5.1 MB  project dependencies  3 projects
-  4.0 MB  next.js output        1 project
+    r.items = [sample_item("a", "next_output", 4_000_000), sample_item("a", "dependencies", 3_000_000), sample_item("b", "dependencies", 2_000_000), sample_item("c", "dependencies", 90_000), sample_item("d", "dependencies", 7_000_000_000)]
+    r.items[4].left_alone = .Some("in use")
+    assert r.summary(plain()) == """
+9.1 MB can be cleaned
 
-not counted:
-  photos/node_modules  no package.json beside it
-
-searched: /code
-
-9.1 MB eligible · 4 items · 1.8s
+  5.1 MB  old project packages
+  4.0 MB  next.js output
 
 """
     let total: u64 = 0
-    let count: u64 = 0
-    for g in groups_in(r) {
-        total += g.bytes
-        count += g.owners.len()
-    }
-    assert total == r.measured_bytes && count == r.items.len()
+    for g in groups_in(r) { total += g.bytes }
+    assert total == 7_009_090_000
 }
 
 test "without a named folder, paths start at the home folder" {
     let r = sample()
     r.root = "/Users/me"
     r.searched = ["code", "work"]
-    r.protected = [Finding { path: "work/photos/.next", reason: "no package.json beside it" }]
-    assert r.summary(plain(), 1_849) == """
-  6.2 MB  project dependencies  2 projects
+    let long = "work/a-very-long-project-name-that-would-push-the-other-reasons-away/.next"
+    r.protected = [Finding { path: long.clone(), reason: "why" }, Finding { path: "日本語", reason: "why" }]
+    assert r.details(plain(), today(), 1_849) == """
+project dependencies: 6.2 MB
+  5.2 MB  ~/old-storefront/folder  147 days ago
+  1.0 MB  ~/clients/chat/folder    147 days ago
 
 not counted:
-  ~/work/photos/.next  no package.json beside it
+  ~/$long  why
+  ~/日本語  why
 
 searched: ~/code, ~/work
 elsewhere: ichor scan <folder>
 
-6.2 MB eligible · 2 items · 1.8s
-
-run ichor clean to continue.
+6.2 MB can be cleaned · 2 items · 1.8s
 
 """
 }
 
-test "an incomplete scan says so on the kind it touches and on the total" {
-    let r = sample()
-    r.complete = false
-    // Not the last of its kind, so a complete one after it must not hide it.
-    r.items[0].complete = false
-    r.items.push(sample_item("shop", "next_output", 1_000))
-    r.measured_bytes = 6_201_000
-    r.protected = []
-    assert r.summary(plain(), 1_849) == """
-  6.2 MB  project dependencies  2 projects  incomplete
-  1.0 KB  next.js output        1 project
-
-searched: /code
-
-at least 6.2 MB eligible · 3 items · 1.8s
-
-"""
-}
-
-test "a very long path doesn't push the other reasons away" {
-    let r = sample()
-    let long = "clients/a-very-long-project-name-that-would-push-the-numbers-away/.next"
-    r.protected = [Finding { path: long.clone(), reason: "why" }, Finding { path: "日本語", reason: "why" }]
-    assert r.summary(plain(), 0).contains("\n  $long  why\n  日本語  why\n")
-}
-
-test "nothing found gives advice" {
+test "nothing found gives one hint" {
     let r = sample()
     r.items = []
+    assert r.summary(plain()) == "nothing found\n\nsee what was skipped: ichor scan --verbose\n"
     r.protected = []
-    assert r.summary(plain(), 1_849) == "searched: /code\nelsewhere: ichor scan <folder>\n\nnothing found · 1.8s\n"
+    assert r.summary(plain()) == "nothing found\n\nlook somewhere else: ichor scan <folder>\n"
+    assert r.details(plain(), today(), 1_849) == "searched: /code\nelsewhere: ichor scan <folder>\n\nnothing found · 1.8s\n"
+    r.complete = false
+    assert r.summary(plain()).starts_with("nothing found in what could be read\n") && r.details(plain(), today(), 0).ends_with("\nnothing found in what could be read · <0.1s\n")
 }
 
-test "the summary cleans hostile names, and color changes no words" {
+test "both lists clean hostile names, and color changes no words" {
     let r = sample()
     r.items.push(sample_item("a", "x\u{1b}[2Jy", 50))
     r.protected.push(Finding { path: "x\u{1b}[2Jy", reason: "no package.json beside it" })
     r.root = "/x\u{1b}[2Jy"
-    let text = r.summary(plain(), 1_849)
-    assert !text.contains("\u{1b}")
-    assert text.split("x\\x1b[2Jy").len() == 4
-    assert r.summary(Style { color: true, unicode: true }, 1_849).contains("\u{1b}[")
-    assert uncolored(r.summary(Style { color: true, unicode: true }, 1_849)) == text
+    let color = Style { color: true, unicode: true }
+    assert r.summary(plain()).contains("  x\\x1b[2Jy\n") && r.details(plain(), today(), 0).split("x\\x1b[2Jy").len() == 4
+    for (text, colored) in [(r.summary(plain()), r.summary(color)), (r.details(plain(), today(), 0), r.details(color, today(), 0))] {
+        assert !text.contains("\u{1b}") && colored.contains("\u{1b}[") && uncolored(colored) == text
+    }
 }
 
 test "only the total is crimson" {
-    let text = sample().summary(Style { color: true, unicode: true }, 1_849)
-    assert text.contains("\u{1b}[1;38;2;220;31;58m6.2 MB\u{1b}[0m")
-    assert text.split("38;2;220;31;58").len() == 2
+    let text = sample().summary(Style { color: true, unicode: true })
+    assert text.starts_with("\u{1b}[1;38;2;220;31;58m6.2 MB\u{1b}[0m can be cleaned\n") && text.split("38;2;220;31;58").len() == 2
 }
 
 test "a terminal limited to keyboard characters gets only those" {
-    assert sample().summary(Style { color: false, unicode: false }, 1_849).ends_with("\n6.2 MB eligible - 2 items - 1.8s\n")
-}
-
-test "an incomplete scan that found nothing doesn't claim there is nothing" {
-    let r = sample()
-    r.items = []
-    r.complete = false
-    assert r.summary(plain(), 0).ends_with("\nnothing found in what could be read · <0.1s\n")
+    assert sample().details(Style { color: false, unicode: false }, today(), 1_849).ends_with("\n6.2 MB can be cleaned - 2 items - 1.8s\n")
 }
 
 test "the full list names every item once, and marks recent and unread ones" {
@@ -145,32 +108,23 @@ test "the full list names every item once, and marks recent and unread ones" {
     r.protected = []
     let text = r.details(plain(), today(), 0)
     assert text.starts_with("project dependencies: 6.2 MB\n  5.2 MB  old-storefront/folder  1 day ago\n  1.0 MB  clients/chat/folder    unknown  incomplete\n\nnext.js output: 50 bytes\n")
-    assert text.contains("  x\\x1b[2Jy/folder  147 days ago\n") && text.ends_with("\nat least 6.2 MB eligible · 3 items · <0.1s\n")
+    assert text.contains("  x\\x1b[2Jy/folder  147 days ago\n") && text.ends_with("\nat least 6.2 MB can be cleaned · 3 items · <0.1s\n")
     let colored = r.details(Style { color: true, unicode: true }, today(), 0)
     assert uncolored(colored) == text && colored.contains("\u{1b}[38;2;209;188;140m1 day ago") && !colored.contains("\u{1b}[2J")
-}
-
-test "a full list of nothing looks like the short one" {
-    let r = sample()
-    r.items = []
-    assert r.details(plain(), today(), 0) == r.summary(plain(), 0)
 }
 
 test "the totals split what clean would take from what it leaves alone" {
     let r = sample()
     r.root = "/Users/me"
     r.searched = ["code"]
-    r.protected = []
     r.items[1].left_alone = .Some("in use")
-    let some = "searched: ~/code\nelsewhere: ichor scan <folder>\nleft alone: 1.0 MB in 1 item\n\n5.2 MB eligible · 1 item · 1.8s\n\nrun ichor clean to continue.\n"
-    assert r.summary(plain(), 1_849).ends_with("\n\n$some") && r.details(plain(), today(), 1_849).ends_with("\n\n$some")
-    // Cleaning always covers the whole home folder, so a scan of one folder must not lead there.
+    assert r.details(plain(), today(), 1_849).ends_with("\nleft alone: 1.0 MB in 1 item\n\n5.2 MB can be cleaned · 1 item · 1.8s\n") && r.leads_to_clean()
     r.searched = ["."]
-    assert r.summary(plain(), 1_849).ends_with("\nleft alone: 1.0 MB in 1 item\n\n5.2 MB eligible · 1 item · 1.8s\n")
+    assert !r.leads_to_clean()
     r.searched = ["code"]
     r.items[0].left_alone = .Some("in use")
-    assert r.summary(plain(), 1_849).ends_with("\nleft alone: 6.2 MB in 2 items\nsee why: ichor scan --verbose\n\nnothing eligible · 1.8s\n")
-    assert r.details(plain(), today(), 1_849).ends_with("\nleft alone: 6.2 MB in 2 items\n\nnothing eligible · 1.8s\n")
+    assert r.summary(plain()) == "nothing to clean\n\n6.2 MB left alone. see why: ichor scan --verbose\n" && !r.leads_to_clean()
+    assert r.details(plain(), today(), 1_849).ends_with("\nleft alone: 6.2 MB in 2 items\n\nnothing to clean · 1.8s\n")
     r.complete = false
-    assert r.summary(plain(), 1_849).ends_with("\n\nnothing eligible in what could be read · 1.8s\n")
+    assert r.summary(plain()).starts_with("nothing to clean in what could be read\n") && r.details(plain(), today(), 1_849).ends_with("\n\nnothing to clean in what could be read · 1.8s\n")
 }

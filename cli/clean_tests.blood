@@ -25,7 +25,7 @@ priv fn everything() -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     std.text.join(seen, "\n")
 }
 
-const ASKED: str = "would go to the trash:\n  12 bytes  package caches        npm, downloads again when needed\n   4 bytes  project dependencies  2 projects, reinstall before next use\n\nleft alone: 7 bytes in 1 item\nsee why: ichor scan --verbose\n\n16 bytes eligible - 3 items - <0.1s\n\nmove 3 items to the trash? [y/N]"
+const ASKED: str = "16 bytes can be cleaned\n\n  12 bytes  package caches\n   4 bytes  old project packages\n\nmove to the trash? [y/N]"
 
 const CHAT: str = "/Users/me/code/clients/chat/node_modules"
 
@@ -34,7 +34,7 @@ test "yes moves exactly the list, and undo brings it back" {
         provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_mixed_home()?
             let (status, out) = say("clean", typed)?
-            assert status == 0 && out == "$ASKED \nmoved: 16 bytes in 3 items\n\nrun ichor undo to put it back. the space is free once you empty the trash.\n"
+            assert status == 0 && out == "$ASKED \n16 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n"
             assert !std.sys.Fs.exists(APP)? && !std.sys.Fs.exists(CHAT)?
             assert std.sys.Fs.exists("/Users/me/.Trash/app/react/package.json")? && std.sys.Fs.exists("/Users/me/.Trash/chat/react/package.json")?
             assert std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")? && !std.sys.Fs.exists(CACHE)?
@@ -49,7 +49,7 @@ test "anything else moves nothing, and there is never a second question" {
         provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
             add_mixed_home()?
             let before = everything()?
-            assert say("clean", typed)? == (1, "$ASKED \nnothing moved.\n")
+            assert say("clean", typed)? == (1, "$ASKED \nnothing moved\n")
             assert everything()? == before
         }
     }
@@ -65,9 +65,9 @@ test "a change made while ichor waits takes that one out, and never adds anythin
 skipped:
   ~/code/app/node_modules  code/app/node_modules/react/new.js is new
 
-moved: 14 bytes in 2 items
+14 bytes moved to the trash
 
-run ichor undo to put it back. the space is free once you empty the trash.
+empty the trash to free the space. to undo: ichor undo
 
 """)
         }
@@ -98,12 +98,12 @@ test "with nothing to clean there is no list, and it says so" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
         set_up()?
         provide { PretendTrash } {
-            assert say("clean", "")? == (0, "left alone: 4 bytes in 2 items\nsee why: ichor scan --verbose\n\nnothing eligible - <0.1s\n")
+            assert say("clean", "")? == (0, "nothing to clean\n\n4 bytes left alone. see why: ichor scan --verbose\n")
         }
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked } { provide { PretendTrash } {
-            let (status, out) = say("clean", "")?
-            assert status == 3 && out.contains("\nnothing eligible in what could be read - <0.1s\n") && out.contains("\n  ~/code/locked: permission denied\n")
+            let (status, out) = say("clean --verbose", "")?
+            assert status == 3 && out.contains("\nnothing to clean in what could be read - <0.1s\n") && out.contains("\n  ~/code/locked: permission denied\n")
         } }
     }
 }
@@ -120,12 +120,12 @@ test "clean refuses without a person, and says when it can't find the home folde
     }
 }
 
-test "scan and clean always agree on what is eligible" {
+test "scan and clean always agree on the number" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
         add_mixed_home()?
-        let scanned = say("scan", "")?.1
-        assert scanned.ends_with("\nleft alone: 7 bytes in 1 item\n\n16 bytes eligible - 3 items - <0.1s\n\nrun ichor clean to continue.\n")
-        assert say("clean", "n\n")?.1.contains("\n16 bytes eligible - 3 items - <0.1s\n")
-        assert !say("scan /Users/me/code", "")?.1.contains("run ichor clean")
+        let first = say("scan", "")?.1.split("\n")[0].clone()
+        assert first == "16 bytes can be cleaned" && say("clean", "n\n")?.1.starts_with("$first\n")
+        let closing = "\nleft alone: 7 bytes in 1 item\n\n16 bytes can be cleaned - 3 items - <0.1s\n"
+        assert say("scan --verbose", "")?.1.ends_with(closing) && say("clean --verbose", "n\n")?.1.contains("\nleft alone: 7 bytes in 1 item\n\n16 bytes can be cleaned - 3 items - <0.1s\n")
     }
 }

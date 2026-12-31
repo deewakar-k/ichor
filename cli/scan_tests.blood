@@ -27,8 +27,8 @@ test "scan without a folder looks in the usual code folders, and plain ichor is 
         assert found_by("scan")? == "/Users/me: Projects/blog, code/app, code/clients/chat"
         assert found_by("")? == found_by("scan")?
         let (status, text) = say("scan", "")?
-        assert status == 0 && text.starts_with("  6 bytes  project dependencies  3 projects, all left alone\n") && text.contains("\nleft alone: 6 bytes in 3 items\n")
-        assert text.contains("\nsearched: ~/Projects, ~/code\nelsewhere: ichor scan <folder>\n")
+        assert status == 0 && text == "nothing to clean\n\n6 bytes left alone. see why: ichor scan --verbose\n"
+        assert say("scan --verbose", "")?.1.contains("\nsearched: ~/Projects, ~/code\nelsewhere: ichor scan <folder>\nleft alone: 6 bytes in 3 items\n")
         assert say("", "")?.1 == text
         // Largest first across folders, not folder by folder.
         for (path, size) in [("code/app", "0123456789"), ("Projects/blog", "01234567890123456789")] {
@@ -44,7 +44,7 @@ test "a named folder is all that gets scanned" {
         set_up()?
         add_app("/Users/me/projects/blog")?
         assert found_by("scan /Users/me/projects")? == "/Users/me/projects: blog"
-        assert !say("scan /Users/me/projects", "")?.1.contains("elsewhere")
+        assert !say("scan /Users/me/projects --verbose", "")?.1.contains("elsewhere")
         assert say("scan /nowhere", "")?.1 == "cannot scan /nowhere: no such file or directory\n"
         for bad in ["scan a b", "scan --deep", "scan --jsno"] { assert say(bad, "")?.0 == 2 }
     }
@@ -58,7 +58,7 @@ test "a lockfile in the home folder proves nothing about the code folders below 
         std.sys.Fs.make_dir_all("/Users/me/src/node_modules/react")?
         std.sys.write_text("/Users/me/src/package.json", "{}")?
         assert found_by("scan")? == "/Users/me: code/app, code/clients/chat"
-        assert say("scan", "")?.1.contains("  ~/src/node_modules ")
+        assert say("scan --verbose", "")?.1.contains("  ~/src/node_modules ")
     }
 }
 
@@ -68,7 +68,7 @@ test "a code folder that can't be read makes the scan partial, and the rest stil
         std.sys.Fs.make_dir_all("/Users/me/work")?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { LockedWork } { provide { PretendTrash } {
-            let (status, out) = say("scan", "")?
+            let (status, out) = say("scan --verbose", "")?
             assert status == 3 && out.contains("\nleft alone: 4 bytes in 2 items\n") && out.contains("\n  ~/code/locked: permission denied\n  ~/work: permission denied\n")
         } }
     }
@@ -88,7 +88,7 @@ test "with no usual code folder, or no home folder, scan says what to do instead
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Env.Test.set("NO_COLOR", "1")
         add_app("/Users/me/elsewhere/thing")?
-        let (status, out) = say("scan", "")?
+        let (status, out) = say("scan --verbose", "")?
         assert status == 0 && out.contains("searched: none of the usual code folders are in your home folder\nelsewhere: ichor scan <folder>\n\nnothing found - <0.1s\n")
         for home in ["", "/", "/Users/gone"] {
             std.sys.Env.Test.set("HOME", home)
@@ -103,7 +103,7 @@ test "a code folder that is a link is named, never followed" {
         add_app("/outside/secret")?
         std.sys.Fs.symlink("/outside", "/Users/me/projects")?
         assert found_by("scan")? == "/Users/me: code/app, code/clients/chat"
-        let (status, out) = say("scan", "")?
+        let (status, out) = say("scan --verbose", "")?
         assert status == 0 && out.contains("  ~/projects  a link, so ichor didn't follow it\n") && out.contains("\nsearched: ~/code\n")
     }
 }
@@ -121,29 +121,17 @@ test "the closing line says how long the scan really took" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
         set_up()?
         provide { SlowDisk } { provide { PretendTrash } {
-            assert say("scan", "")?.1.ends_with(" - 1.5s\n")
+            assert say("scan --verbose", "")?.1.ends_with(" - 1.5s\n")
         } }
     }
 }
 
-test "scan lists kinds of storage, and its JSON lists every item" {
+test "the JSON lists every item with its kind, place and owner" {
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
         set_up()?
         std.sys.write_text("/Users/me/code/app/package.json", "{\"dependencies\":{\"next\":\"16\"}}")?
         std.sys.Fs.make_dir_all("/Users/me/code/app/.next")?
         std.sys.write_text("/Users/me/code/app/.next/build-manifest.json", "0123456789")?
-        assert say("scan", "")? == (0, """
-  10 bytes  next.js output        1 project, left alone
-   4 bytes  project dependencies  2 projects, all left alone
-
-searched: ~/code
-elsewhere: ichor scan <folder>
-left alone: 14 bytes in 3 items
-see why: ichor scan --verbose
-
-nothing eligible - <0.1s
-
-""")
         let _ = say("scan --json", "")?
         let json = std.sys.Stdio.Capture.stdout_text()?
         assert json.starts_with("{\"schema_version\":2,") && !json.contains("\"projects\"")
@@ -171,9 +159,7 @@ searched: ~/code
 elsewhere: ichor scan <folder>
 left alone: 10 bytes in 1 item
 
-5 bytes eligible - 2 items - <0.1s
-
-run ichor clean to continue.
+5 bytes can be cleaned - 2 items - <0.1s
 
 """
         for command in ["scan --verbose", "--verbose", "--verbose scan"] { assert say(command, "")? == (0, want.clone()) }

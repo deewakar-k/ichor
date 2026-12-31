@@ -4,24 +4,16 @@ namespace ichor.cli
 pub const VERSION: str = "0.1.0"
 
 const HELP: str = """
+ichor scan     see what can be cleaned. plain ichor does the same
+ichor clean    move it to the trash
+ichor undo     put it back
 
-  ichor   find what's eating your mac's storage
+more
+  ichor scan --verbose   every path, and why some are left alone
+  ichor scan <folder>    look only there
+  ichor scan --json      for programs and agents
 
-  ichor scan              show what takes up space. plain ichor does the same
-  ichor clean             move what can be made again to the trash, after one question
-  ichor undo              put the last clean back. it never replaces anything new
-
-  scan looks at package caches and the usual code folders in your home folder,
-  wherever you are.
-  nothing is ever deleted.
-
-  more
-    ichor scan <folder>   look only in that folder
-    ichor scan --verbose  list every path. also works with clean
-    ichor scan --json     for programs and agents
-    clean and undo need a person at a terminal.
-    exit codes: 0 done, 1 couldn't or didn't, 2 wrong arguments, 3 only in part or not sure
-
+exit codes: 0 done, 1 not done, 2 wrong arguments, 3 only in part
 
 """
 
@@ -104,15 +96,21 @@ priv fn scan(named: Option<str>, json: bool, verbose: bool) -> u8 needs { std.sy
     }
     report.judge(std.sys.Clock.wall(), ichor.home_folder())
     let took = (std.sys.Clock.now() - started) / 1_000_000
-    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else if verbose { report.details(style(), std.sys.Clock.wall(), took) } else { report.summary(style(), took) })?
-    if tell_missed(report) { 3 } else { 0 }
+    std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else if verbose { report.details(style(), std.sys.Clock.wall(), took) } else { report.summary(style()) })?
+    if !json && !verbose && report.leads_to_clean() { std.sys.Stdio.write_out("\nrun ichor clean\n")? }
+    if tell_missed(report, json || verbose) { 3 } else { 0 }
 }
 
-/// Names what couldn't be read, and answers whether there was anything.
-priv fn tell_missed(report: ichor.Report) -> bool needs { std.sys.Stdio } {
+/// Says that something couldn't be read, with `by_name` also what. Answers whether there was anything.
+priv fn tell_missed(report: ichor.Report, by_name: bool) -> bool needs { std.sys.Stdio } {
     if report.complete { return false }
     let count = report.issues.len()
-    std.sys.Stdio.eprintln("$count ${if count == 1 { "item" } else { "items" }} couldn't be read. totals cover only what was checked.")
+    let what = "$count ${if count == 1 { "item" } else { "items" }} couldn't be read"
+    if !by_name {
+        std.sys.Stdio.eprintln("$what, so there may be more. see which: ichor scan --verbose")
+        return true
+    }
+    std.sys.Stdio.eprintln("$what. totals cover only what was checked.")
     for issue in report.issues { std.sys.Stdio.eprintln("  ${report.shown(issue.path)}: ${issue.reason}") }
     true
 }
@@ -134,13 +132,13 @@ priv fn clean(verbose: bool) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.F
     // Frozen before it is shown, so what the person reads is what they say yes to.
     let batch = report.freeze()
     let took = (std.sys.Clock.now() - started) / 1_000_000
-    std.sys.Stdio.write_out(report.batch_page(style(), std.sys.Clock.wall(), took, verbose))?
-    let missed = tell_missed(report)
+    std.sys.Stdio.write_out(if verbose { report.batch_page(style(), std.sys.Clock.wall(), took) } else { report.summary(style()) })?
+    let missed = tell_missed(report, verbose)
     if batch.is_empty() { return if missed { 3 } else { 0 } }
-    std.sys.Stdio.write_out("\n${report.question()}")?
+    std.sys.Stdio.write_out("\n${ichor.QUESTION}")?
     let answer = std.text.ascii_lower_str(std.text.trim(typed_line()? ?? ""))
     if answer != "y" && answer != "yes" {
-        std.sys.Stdio.write_out("\nnothing moved.\n")?
+        std.sys.Stdio.write_out("\nnothing moved\n")?
         return 1
     }
     let receipt = ichor.carry_out(batch, std.sys.Clock.wall(), home)

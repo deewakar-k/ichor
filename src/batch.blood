@@ -10,20 +10,19 @@ priv fn only(report: Report, left: bool) -> Report {
     part
 }
 
-/// What clean would take from `report`, after a scan that took `took_ms`. With `every_path`, each
-/// folder is named, with the way to get it back.
-pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64, every_path: bool) -> str {
+/// Every folder clean would take from `report`, with the way to get it back, after a scan that took
+/// `took_ms`.
+pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took_ms: u64) -> str {
     let batch = only(report, false)
     let left = only(report, true)
     let out = ""
     if !batch.items.is_empty() {
         out.push("${label("would go to the trash", s)}\n")
-        if every_path { push_items(mut out, batch, batch.items, s, now, true) } else { push_groups(mut out, batch, s, true) }
+        push_items(mut out, batch, batch.items, s, now, true)
         out.push("\n")
     }
     if !left.items.is_empty() {
         push_left_alone(mut out, left, s)
-        push_see_why(mut out, s)
         out.push("\n")
     }
     // A list to say yes to is exact, even when part of the disk couldn't be read.
@@ -32,14 +31,7 @@ pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took
 }
 
 /// The one question before anything moves.
-pub fn Report.question(report: Report) -> str { "move ${counted(only(report, false).items.len(), "item")} to the trash? [y/N] " }
-
-/// What cleaning this kind of storage costs.
-priv fn consequence(kind: str) -> str {
-    if kind == DEPENDENCIES { return "reinstall before next use" }
-    if kind == PACKAGE_CACHE { return "downloads again when needed" }
-    ""
-}
+pub const QUESTION: str = "move to the trash? [y/N] "
 
 /// How to get `item` back, for the end of its line.
 priv fn way_back(item: ReportItem) -> str {
