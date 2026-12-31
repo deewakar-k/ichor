@@ -60,7 +60,7 @@ test "undo and clean still explain anything that didn't go to plan" {
 priv layer OtherAppTrash: ichor.Trash needs { std.sys.Fs } {
     fn put(path: str) -> str fails { ichor.TrashRefused } { fail ichor.TrashRefused { reason: "$path is stuck" } }
     fn take_back(landed: str, path: str) fails { ichor.TrashRefused } {
-        let _ = (landed, path)
+        if landed == path { return }
         fail ichor.TrashRefused { reason: ichor.NOT_ALLOWED }
     }
 }
