@@ -19,7 +19,7 @@ test "deep finds the forgotten projects, once each, and nothing in closed places
         add_neglected_home()?
         assert found_by("scan")? == "/Users/me: code/app, code/clients/chat, npm, ollama"
         assert found_by("scan --deep")? == "/Users/me: Desktop/demo, Documents/2021/portfolio, Documents/2021/portfolio/packages/theme, Old Stuff/shop, code/app, code/clients/chat, npm, ollama, you"
-        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\n  12 bytes  package caches\n  10 bytes  old project packages\n\nrun ichor clean --deep\n$LOOKING")
+        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\n12 bytes  package caches\n10 bytes  old project packages\n\nrun ichor clean --deep\n$LOOKING")
         assert say("--deep", "")? == say("scan --deep", "")?
         let text = say("scan --deep --verbose", "")?.1
         assert text.contains("\nfound by looking further: 12 bytes in 4 items\n") && text.contains("  ~/Desktop/demo/node_modules                             400 days ago  1 thing inside may be yours\n")

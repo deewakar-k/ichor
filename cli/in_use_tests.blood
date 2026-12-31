@@ -23,7 +23,7 @@ test "the short list leaves out what is in use, and JSON says why" {
         set_up()?
         add_npm_cache("/Users/me")?
         std.sys.Clock.Test.advance(std.time.seconds(5 * 86400))
-        assert say("scan", "")?.1.starts_with("12 bytes can be cleaned\n\n  12 bytes  package caches\n\n")
+        assert say("scan", "")?.1.starts_with("12 bytes can be cleaned\n\n12 bytes  package caches\n\n")
         for i in scanned()?.items { assert i.left_alone == (if i.kind == "package_cache" { .None } else { .Some("in use") }) }
         std.sys.Clock.Test.advance(std.time.seconds(40 * 86400))
         assert say("scan", "")?.1.starts_with("16 bytes can be cleaned\n")

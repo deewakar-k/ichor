@@ -22,7 +22,8 @@ pub fn Report.summary(report: Report, s: Style) -> str {
     for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
     for g in groups {
         let size = human_size(g.bytes)
-        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${paint(s, .Dim, asked_name(batch, g.kind))}\n")
+        // Everything starts at the same edge as the total above.
+        out.push("${paint(s, .Strong, size)}${std.text.repeat(" ", widest - size.len())}  ${paint(s, .Dim, asked_name(batch, g.kind))}\n")
     }
     out
 }

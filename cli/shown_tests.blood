@@ -54,7 +54,7 @@ test "the short pages don't spend time on what can't be cleaned" {
         set_up()?
         add_samples("/Users/me")?
         provide { Untouched, ichor.OneByOne } { provide { PretendTrash } {
-            assert say("scan", "")? == (0, "4 bytes can be cleaned\n\n  4 bytes  old project packages\n\nrun ichor clean\n")
+            assert say("scan", "")? == (0, "4 bytes can be cleaned\n\n4 bytes  old project packages\n\nrun ichor clean\n")
             for command in ["clean", "clean --verbose"] { assert !say(command, "n\n")?.1.contains("couldn't be read") }
             assert say("scan --verbose", "")?.0 == 3
         } }

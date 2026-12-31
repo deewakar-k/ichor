@@ -31,7 +31,7 @@ test "an old build is cleaned together with its packages, and both come back" {
         let item = the_build()?
         assert item.bytes == 27 && item.contents_checked && item.strays.is_empty() && item.left_alone is .None
         assert say("clean --verbose", "n\n")?.1.contains("  ~/code/app/.next                  400 days ago  rebuild the app\n")
-        assert say("clean", "y\n")? == (0, "31 bytes can be cleaned\n\n  27 bytes  old next.js builds\n   4 bytes  old project packages\n\nmove to the trash? [y/N] \n31 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
+        assert say("clean", "y\n")? == (0, "31 bytes can be cleaned\n\n27 bytes  old next.js builds\n4 bytes   old project packages\n\nmove to the trash? [y/N] \n31 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
         assert !std.sys.Fs.exists(BUILD)? && !std.sys.Fs.exists(APP)? && std.sys.Fs.exists("/Users/me/code/app/package.json")?
         assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$BUILD/server/deep/anything-at-all.txt")? && std.sys.Fs.exists("$APP/react")?
     }

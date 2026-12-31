@@ -34,8 +34,8 @@ test "the short list is the total, then one line for each kind, and the sizes ad
     assert r.summary(plain()) == """
 9.1 MB can be cleaned
 
-  5.1 MB  old project packages
-  4.0 MB  old next.js builds
+5.1 MB  old project packages
+4.0 MB  old next.js builds
 
 """
     let total: u64 = 0

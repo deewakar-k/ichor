@@ -31,7 +31,7 @@ test "a project shows its dependencies and its build output, and ranks by both" 
         assert std.text.join(build.evidence, " ") == "shop/package.json shop/.next/build-manifest.json"
         // Each project names its own build command, so ichor doesn't guess one.
         assert build.contents_checked && build.strays.is_empty() && build.restore_command == ""
-        assert r.summary(plain()) == "1.2 KB can be cleaned\n\n  800 bytes  old project packages\n  400 bytes  old next.js builds\n"
+        assert r.summary(plain()) == "1.2 KB can be cleaned\n\n800 bytes  old project packages\n400 bytes  old next.js builds\n"
     }
 }
 

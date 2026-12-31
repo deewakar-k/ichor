@@ -124,7 +124,7 @@ test "clean moves npm's cache and nothing beside it, and undo brings it back" {
         assert !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("/Users/me/.Trash/.npm/content-v2/sha512/aa/0f/c0ffee")?
         assert std.sys.Fs.read_text("/Users/me/.npmrc")? == "login" && std.sys.Fs.exists("/Users/me/.npm/_logs/today.log")?
         assert say("undo", "")?.0 == 0 && std.sys.Fs.read_text("$CACHE/index-v5/bb/1e/beef")? == "xx"
-        assert say("clean", "n\n")?.1.contains("  13 bytes  package caches\n")
+        assert say("clean", "n\n")?.1.contains("13 bytes  package caches\n")
     }
 }
 
@@ -234,7 +234,7 @@ test "clean moves bun's cache and nothing beside it, and undo brings it back" {
         assert item.kind == "package_cache" && item.owner == "bun" && item.path == ".bun/install/cache" && item.bytes == 30
         assert item.evidence == [".bun/install/cache/02b5f9d5deabbc9a.npm"] && item.contents_checked && item.strays.is_empty()
         assert say("clean --verbose", "n\n")?.1.contains("  400 days ago  refills itself\n")
-        assert say("clean", "y\n")? == (0, "46 bytes can be cleaned\n\n  42 bytes  package caches\n   4 bytes  old project packages\n\nmove to the trash? [y/N] \n46 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
+        assert say("clean", "y\n")? == (0, "46 bytes can be cleaned\n\n42 bytes  package caches\n4 bytes   old project packages\n\nmove to the trash? [y/N] \n46 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
         assert !std.sys.Fs.exists(BUN)? && std.sys.Fs.read_text("/Users/me/.bun/bin/bun")? == "program"
         assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("$BUN/react@19.0.0@@@1/index.js")?
     }

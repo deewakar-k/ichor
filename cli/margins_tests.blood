@@ -13,8 +13,8 @@ priv fn seen(command: str, typed: str) -> str needs { std.sys.Clock, std.sys.Env
 test "every page has an empty line above it and a margin on the left" {
     provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
-        assert seen("scan", "")? == "\n  4 bytes can be cleaned\n\n    4 bytes  old project packages\n\n  run ichor clean\n"
-        assert seen("clean", "n\n")? == "\n  4 bytes can be cleaned\n\n    4 bytes  old project packages\n\n  move to the trash? [y/N] \n  nothing moved\n"
+        assert seen("scan", "")? == "\n  4 bytes can be cleaned\n\n  4 bytes  old project packages\n\n  run ichor clean\n"
+        assert seen("clean", "n\n")? == "\n  4 bytes can be cleaned\n\n  4 bytes  old project packages\n\n  move to the trash? [y/N] \n  nothing moved\n"
         assert seen("undo", "")? == "\n  nothing has been cleaned yet\n"
         assert seen("--version", "")? == "\n  ichor 0.1.0\n"
         assert seen("scan --deep", "")?.ends_with("  looking further...\r                    \r")
