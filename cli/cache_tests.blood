@@ -26,7 +26,7 @@ test "npm's cache is listed beside project storage, and nothing else in its fold
         std.sys.write_text("/Users/me/.npmrc", "secret")?
         assert say("scan", "")? == (0, """
   12 bytes  package caches        npm
-   4 bytes  project dependencies  2 projects
+   4 bytes  project dependencies  2 projects, 2 left alone
 
 searched: ~/code
 elsewhere: ichor scan <folder>

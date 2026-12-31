@@ -27,7 +27,7 @@ test "scan without a folder looks in the usual code folders, and plain ichor is 
         assert found_by("scan")? == "/Users/me: Projects/blog, code/app, code/clients/chat"
         assert found_by("")? == found_by("scan")?
         let (status, text) = say("scan", "")?
-        assert status == 0 && text.starts_with("  6 bytes  project dependencies  3 projects\n") && text.contains(" found - 3 items - <0.1s\n")
+        assert status == 0 && text.starts_with("  6 bytes  project dependencies  3 projects, 3 left alone\n") && text.contains(" found - 3 items - <0.1s\n")
         assert text.contains("\nsearched: ~/Projects, ~/code\nelsewhere: ichor scan <folder>\n")
         assert say("", "")?.1 == text
         // Largest first across folders, not folder by folder.
@@ -133,8 +133,8 @@ test "scan lists kinds of storage, and its JSON lists every item" {
         std.sys.Fs.make_dir_all("/Users/me/code/app/.next")?
         std.sys.write_text("/Users/me/code/app/.next/build-manifest.json", "0123456789")?
         assert say("scan", "")? == (0, """
-  10 bytes  next.js output        1 project
-   4 bytes  project dependencies  2 projects
+  10 bytes  next.js output        1 project, 1 left alone
+   4 bytes  project dependencies  2 projects, 2 left alone
 
 searched: ~/code
 elsewhere: ichor scan <folder>

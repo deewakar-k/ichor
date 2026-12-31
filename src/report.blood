@@ -53,6 +53,8 @@ pub struct ReportItem {
     /// Whether ichor looked inside for the person's own files. While false, nothing here says the
     /// folder is safe to remove.
     pub contents_checked: bool,
+    /// Why clean would leave this alone. Null only means no reason was found so far.
+    pub left_alone: Option<str> = .None,
 }
 
 @derive(std.Json)
@@ -64,11 +66,6 @@ pub struct Finding {
 /// How long ago `last_changed` was, in words.
 priv fn age_of(last_changed: Option<str>, now: std.time.Timestamp) -> str {
     if date_in(last_changed) is .Some(then) { ago(then, now) } else { "unknown" }
-}
-
-/// Whether `last_changed` is in the last week, which means the owner is probably in use.
-priv fn is_recent(last_changed: Option<str>, now: std.time.Timestamp) -> bool {
-    if date_in(last_changed) is .Some(then) { now.ns / HOUR_NS - then.ns / HOUR_NS < 7 * 24 } else { false }
 }
 
 priv fn date_in(last_changed: Option<str>) -> Option<std.time.Timestamp> {

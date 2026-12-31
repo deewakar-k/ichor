@@ -1,0 +1,22 @@
+/// Decides what clean must leave alone. Each rule can only take something out, never put it back in.
+namespace ichor
+
+/// A project that changed more recently than this is in use.
+const IN_USE_DAYS: i64 = 30
+
+/// Marks everything in `report` that clean must leave alone, with the reason.
+pub fn Report.judge(mut report: Report, now: std.time.Timestamp) {
+    for i in 0..report.items.len() { report.items[i].left_alone = reason_to_leave_alone(report.items[i], now) }
+}
+
+/// A package cache is never in use this way: tools add to it on every install, and can always fill it again.
+priv fn reason_to_leave_alone(item: ReportItem, now: std.time.Timestamp) -> Option<str> {
+    if item.kind == PACKAGE_CACHE { return .None }
+    if date_in(item.last_changed) is .None { return .Some("can't tell if it's in use") }
+    if in_use(item.last_changed, now) { .Some("in use") } else { .None }
+}
+
+/// Whether `last_changed` is in the last 30 days. A date in the future counts, because it can't be trusted.
+priv fn in_use(last_changed: Option<str>, now: std.time.Timestamp) -> bool {
+    if date_in(last_changed) is .Some(then) { now.ns / HOUR_NS - then.ns / HOUR_NS < IN_USE_DAYS * 24 } else { false }
+}

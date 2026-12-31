@@ -99,3 +99,27 @@ test "locked folders are reported and the rest is still ranked, on a real disk" 
         assert seen == "10 $code/app without 1\nunsearched $code/private: permission denied"
     }
 }
+
+/// Says one file changed much later than everything else.
+priv layer FreshFile: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let found = std.sys.Fs.stat(path)?
+        if path.ends_with("/fresh") { found.modified = std.time.Timestamp { ns: 1_000_000_000_000_000_000 } }
+        found
+    }
+    ..
+}
+
+test "new source code or a new commit counts as using the project, however old the build is" {
+    for place in ["src/deep", ".git/refs/heads", "node_modules/lib"] {
+        provide { std.sys.MemFs } {
+            add_project("/code/app", 10)?
+            add_project("/code/other", 10)?
+            std.sys.Fs.make_dir_all("/code/app/$place")?
+            std.sys.write_text("/code/app/$place/fresh", "x")?
+            provide { FreshFile } {
+                for i in report_on("/code")?.items { assert (i.last_changed == .Some("2001-09-09T01:46:40Z")) == (i.owner == "app") }
+            }
+        }
+    }
+}

@@ -67,6 +67,7 @@ priv struct Group {
     bytes: u64,
     /// What the items belong to.
     owners: Vec<str>,
+    left_alone: u64,
     complete: bool,
 }
 
@@ -76,9 +77,10 @@ priv fn groups_in(report: Report) -> Vec<Group> {
     for item in report.items {
         let at = groups.len()
         for i in 0..groups.len() { if groups[i].kind == item.kind { at = i } }
-        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0, owners: [], complete: true }) }
+        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0, owners: [], left_alone: 0, complete: true }) }
         groups[at].bytes += item.bytes
         groups[at].owners.push(item.owner.clone())
+        if item.left_alone is .Some(_) { groups[at].left_alone += 1 }
         groups[at].complete = groups[at].complete && item.complete
     }
     groups.sort_by { a, b => b.bytes.cmp(a.bytes).then(a.kind.cmp(b.kind)) }
@@ -93,10 +95,10 @@ priv fn kind_name(kind: str) -> str {
     std.text.escape_term_hazards(kind)
 }
 
-/// Whose storage it is: tools by name, projects only by how many.
+/// Whose storage it is: tools by name, projects only by how many. Then how many clean must leave alone.
 priv fn note_on(group: Group) -> str {
-    if group.kind != PACKAGE_CACHE { return counted(group.owners.len(), "project") }
-    std.text.escape_term_hazards(std.text.join(group.owners, ", "))
+    let whose = if group.kind == PACKAGE_CACHE { std.text.escape_term_hazards(std.text.join(group.owners, ", ")) } else { counted(group.owners.len(), "project") }
+    if group.left_alone == 0 { whose } else { "$whose, ${group.left_alone} left alone" }
 }
 
 priv fn push_groups(mut out: str, report: Report, s: Style) {
@@ -119,9 +121,10 @@ priv fn push_items(mut out: str, report: Report, items: Vec<ReportItem>, s: Styl
     for i in items { widest = std.num.max(widest, human_size(i.bytes).len()) }
     for i in items {
         let size = human_size(i.bytes)
-        let age = paint(s, if is_recent(i.last_changed, now) { .Warn } else { .Dim }, age_of(i.last_changed, now))
+        let age = paint(s, if in_use(i.last_changed, now) { .Warn } else { .Dim }, age_of(i.last_changed, now))
         out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(report.shown(i.path), column)}  $age")
         if !i.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
+        if i.left_alone is .Some(reason) { out.push("  ${paint(s, .Dim, reason)}") }
         out.push("\n")
     }
 }
