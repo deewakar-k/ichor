@@ -104,6 +104,7 @@ Exit codes: 0 done, 1 not done, 2 wrong arguments, 3 only in part.
 | `complete` is `false`, or exit code 3 | Say there may be more, and name what is in `issues`. The plan is still good for what it lists. |
 | "1 thing inside may be yours" | Show the path from `strays`. If they move it somewhere else, scan again. |
 | "in use" | The project changed in the last 30 days, or a tool used its cache minutes ago. Leave it. |
+| "slack is open" (or another app) | Ask them to close the app, then scan again. Never close it for them. |
 | "only shown for now", "ichor never cleans this" | Say how big it is. The choice is theirs, outside ichor. |
 | A plan was refused | Say why: too old or already used. Offer a new one, and show its list again. |
 | Something was skipped while cleaning | It changed after the plan was made. The rest still moved. |

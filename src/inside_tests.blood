@@ -24,7 +24,7 @@ priv fn strays() -> str needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
 }
 
 test "a tidy install has no strays" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         install()?
         assert strays() == ""
     }
@@ -46,7 +46,7 @@ test "each thing that doesn't belong is named with its reason" {
         ("react/.env.example", ""), ("react/.environment", ""), ("react/.gitignore", ""), (".DS_Store", ""),
     ]
     for (file, want) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             install()?
             std.sys.Fs.make_dir_all(std.path.parent("/code/app/node_modules/$file") ?? "/")?
             std.sys.write_text("/code/app/node_modules/$file", "x")?
@@ -56,7 +56,7 @@ test "each thing that doesn't belong is named with its reason" {
 }
 
 test "strays come in path order, and one thing is named once" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         install()?
         std.sys.write_text("/code/app/node_modules/zebra.txt", "x")?
         std.sys.write_text("/code/app/node_modules/.env", "x")?
@@ -66,7 +66,7 @@ test "strays come in path order, and one thing is named once" {
 }
 
 test "a package whose package.json is a link or can't be checked is a stray" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         install()?
         std.sys.Fs.remove("/code/app/node_modules/react/package.json")?
         std.sys.Fs.symlink("/code/app/package.json", "/code/app/node_modules/react/package.json")?
@@ -84,7 +84,7 @@ priv layer LockedScope: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a locked group of packages is a stray, and the project stays in the report" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         install()?
         provide { LockedScope, OneByOne } {
             assert strays() == "@babel: couldn't look inside"

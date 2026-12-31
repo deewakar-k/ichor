@@ -11,18 +11,12 @@ const AI_MODELS: str = "ai_models"
 /// Places known to take up space: the kind, whose storage it is, where, and whether it must always stay.
 /// What always stays is the person's own work or can't be made again: conversations, models, app
 /// archives, simulators. Only the places that exist are reported.
-const KNOWN_PLACES: [(str, str, str, bool); 24] = [
+const KNOWN_PLACES: [(str, str, str, bool); 18] = [
     (APP_CACHE, "chrome", "Library/Caches/Google/Chrome", false),
     (APP_CACHE, "firefox", "Library/Caches/Firefox", false),
     (APP_CACHE, "edge", "Library/Caches/Microsoft Edge", false),
     (APP_CACHE, "brave", "Library/Caches/BraveSoftware/Brave-Browser", false),
-    (APP_CACHE, "spotify", "Library/Caches/com.spotify.client", false),
-    (APP_CACHE, "slack", "Library/Application Support/Slack/Cache", false),
     (APP_CACHE, "discord", "Library/Application Support/discord/Cache", false),
-    (APP_CACHE, "vs code", "Library/Application Support/Code/Cache", false),
-    (APP_CACHE, "vs code", "Library/Application Support/Code/CachedData", false),
-    (APP_CACHE, "cursor", "Library/Application Support/Cursor/Cache", false),
-    (APP_CACHE, "cursor", "Library/Application Support/Cursor/CachedData", false),
     (APP_CACHE, "opencode", ".cache/opencode", false),
     (LOGS, "apps", "Library/Logs", false),
     (XCODE, "xcode", "Library/Developer/Xcode/DerivedData", false),

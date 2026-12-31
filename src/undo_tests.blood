@@ -15,7 +15,7 @@ priv fn undone() -> str needs { std.sys.Fs, Trash } {
 }
 
 test "undo puts every folder back, and the project is ready again" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         assert receipt_for("a b", false)?.complete
         let before = std.sys.Fs.stat("/Users/me/.Trash/node_modules a")?.inode
         assert undone() == "moved to ${modules_of("b")}; moved to ${modules_of("a")}"
@@ -27,7 +27,7 @@ test "undo puts every folder back, and the project is ready again" {
 }
 
 test "a second undo does nothing, and never reaches for an older clean" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         assert last_clean("/Users/me") is .Nothing { reason: "nothing has been cleaned yet" }
         assert receipt_for("older", false)?.complete
         make_named("newer")?
@@ -41,7 +41,7 @@ test "a second undo does nothing, and never reaches for an older clean" {
 }
 
 test "a clean where nothing moved doesn't hide the one before it" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         assert receipt_for("a", false)?.complete
         make_named("refused")?
         let .Some(p) = freeze_one("/Users/me/code", "refused", today(), "/Users/me")? else { assert false; return }
@@ -61,7 +61,7 @@ test "undo refuses rather than overwrite, guess or recreate, and can be tried ag
         ("project linked", "skipped: the folder it was in is gone or was replaced. it's still in the trash"),
     ]
     for (what, want) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
             assert receipt_for("a", false)?.complete
             let app = "/Users/me/code/a"
             let landed = "/Users/me/.Trash/node_modules a"
@@ -102,7 +102,7 @@ test "putting back is checked on the disk too, and a race can't overwrite anythi
         ("raced", "failed: something is already there"),
     ]
     for (name, want) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
             assert receipt_for(name, false)?.complete
             assert undone() == want
             assert std.sys.Fs.exists("/Users/me/.Trash/node_modules $name/react/package.json")?
@@ -117,7 +117,7 @@ test "cut the power anywhere in an undo, and trying again finishes it" {
         let cuts: u64 = 0
         while !finished {
             assert cuts < 60
-            provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+            provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
                 assert receipt_for("a b", false)?.complete
                 std.sys.write_text("/fuse", "$cuts")?
                 if late { std.sys.write_text("/fuse-late", "")? }
@@ -136,7 +136,7 @@ test "cut the power anywhere in an undo, and trying again finishes it" {
 }
 
 test "a newer journal that can't be read stops undo from picking an older one" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         assert receipt_for("a", false)?.complete
         std.sys.write_text("${journal_folder("/Users/me")}/${today().ns + 5}.json", "damaged")?
         assert undone() == "nothing: the latest journal can't be read, so ichor won't guess what to undo"

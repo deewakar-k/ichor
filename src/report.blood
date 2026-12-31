@@ -61,6 +61,8 @@ pub struct ReportItem {
     pub contents_checked: bool,
     /// Why clean must leave this alone, or null when `judge` found no reason to.
     pub left_alone: Option<str> = .None,
+    /// For an app's cache, whether the app was open. Null for everything else, and when nobody can tell.
+    pub app_open: Option<bool> = .None,
 }
 
 @derive(std.Json)

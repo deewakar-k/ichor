@@ -17,7 +17,7 @@ priv fn make_app(manifest: str) needs { std.sys.Fs } fails { std.sys.IoError } {
 
 test "a manifest and a lockfile recognize node_modules" {
     for lockfile in ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_app("{\"name\": \"app\"}")?
             std.sys.write_text("/app/$lockfile", "")?
             assert verdict("/app/node_modules") == "recognized by $lockfile"
@@ -27,7 +27,7 @@ test "a manifest and a lockfile recognize node_modules" {
 }
 
 test "the same project on a real disk is recognized" {
-    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         let work = std.r#test.TempDir.with_prefix("ichor-deps")?
         defer std.r#test.TempDir.close_quiet(move work)
         std.sys.Fs.make_dir_all(work.join("node_modules")?)?
@@ -38,7 +38,7 @@ test "the same project on a real disk is recognized" {
 }
 
 test "the name alone is not evidence" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all("/photos/node_modules")?
         std.sys.write_text("/photos/node_modules/wedding.jpg", "irreplaceable")?
         assert verdict("/photos/node_modules") == "protected: no package.json beside it"
@@ -46,7 +46,7 @@ test "the name alone is not evidence" {
 }
 
 test "a manifest without a lockfile is not enough" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_app("{\"name\": \"app\"}")?
         assert verdict("/app/node_modules") == "protected: no lockfile beside it"
     }
@@ -54,7 +54,7 @@ test "a manifest without a lockfile is not enough" {
 
 test "a manifest must be a JSON object" {
     for bad in ["abc", "", "[]", "\"app\"", "{\"name\": \"app\"", "{} extra"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_app(bad)?
             std.sys.write_text("/app/yarn.lock", "")?
             assert verdict("/app/node_modules") == "protected: package.json is not a valid manifest"
@@ -63,7 +63,7 @@ test "a manifest must be a JSON object" {
 }
 
 test "an enormous manifest is not loaded" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_app("{}")?
         std.sys.write_text("/app/yarn.lock", "")?
         std.sys.Fs.write("/app/package.json", Vec.filled(1_048_577, 32))?
@@ -72,7 +72,7 @@ test "an enormous manifest is not loaded" {
 }
 
 test "a differently named folder is protected even inside a real project" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_app("{}")?
         std.sys.write_text("/app/yarn.lock", "")?
         for name in ["src", "node_modules_backup", "Node_Modules"] {
@@ -83,7 +83,7 @@ test "a differently named folder is protected even inside a real project" {
 }
 
 test "links never count as the folder, the manifest or the lockfile" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_app("{}")?
         std.sys.write_text("/app/yarn.lock", "")?
         std.sys.Fs.make_dir_all("/linked")?
@@ -103,7 +103,7 @@ test "links never count as the folder, the manifest or the lockfile" {
 }
 
 test "a missing folder is protected" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         assert verdict("/nowhere/node_modules") == "protected: no such file or directory"
     }
 }
@@ -118,7 +118,7 @@ priv layer UnreadableManifest: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "evidence that cannot be read is doubt, so the folder is protected" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_app("{}")?
         std.sys.write_text("/app/yarn.lock", "")?
         provide { UnreadableManifest, OneByOne } {

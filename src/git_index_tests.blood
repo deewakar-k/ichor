@@ -46,7 +46,7 @@ const MODULES: str = "/code/app/node_modules"
 
 test "files saved in node_modules are found in every format git writes" {
     for index in [REAL_V2, REAL_V3, REAL_V4, REAL_SHA256] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             std.sys.Fs.make_dir_all(MODULES)?
             add_repository("/code/app", unhex(index))?
             assert saved(MODULES) == "react/index.js react/patch.js"
@@ -55,7 +55,7 @@ test "files saved in node_modules are found in every format git writes" {
 }
 
 test "nothing saved means nothing found" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all(MODULES)?
         assert saved(MODULES) == ""
         add_repository("/code/app", unhex(REAL_V2NONE))?
@@ -79,7 +79,7 @@ test "a list that is split, cut short or not understood is doubt, never nothing"
         miscounted[11] = miscounted[11] + 1
         assert parse_index(miscounted) is .None
     }
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all(MODULES)?
         add_repository("/code/app", unhex(REAL_SPLIT))?
         assert saved(MODULES) == "doubt: git's list of files can't be understood"
@@ -87,7 +87,7 @@ test "a list that is split, cut short or not understood is doubt, never nothing"
 }
 
 test "the repository can be further up, even above the scanned folder" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all(MODULES)?
         add_repository("/code", index_of(["app/node_modules/react/index.js", "app/node_modules_old/x.js", "other/node_modules/y.js"]))?
         assert saved(MODULES) == "react/index.js"
@@ -100,7 +100,7 @@ test "the repository can be further up, even above the scanned folder" {
 
 test "worktrees and submodules keep their list elsewhere" {
     for pointer in ["gitdir: /elsewhere/trees/app\n", "gitdir: ../../elsewhere/trees/app\n"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             std.sys.Fs.make_dir_all(MODULES)?
             std.sys.Fs.make_dir_all("/elsewhere/trees/app")?
             std.sys.write_text("/elsewhere/trees/app/HEAD", "x")?
@@ -109,7 +109,7 @@ test "worktrees and submodules keep their list elsewhere" {
             assert saved(MODULES) == "a.js"
         }
     }
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all(MODULES)?
         std.sys.write_text("/code/app/.git", "gitdir: /gone\n")?
         assert saved(MODULES).starts_with("doubt: ")
@@ -128,7 +128,7 @@ test "different capitals or accents still match, and a whole saved folder counts
         ("/code/app/caf\u{e9}/node_modules", "cafe\u{301}/node_modules/a.js", "cafe\u{301}/node_modules/a.js"),
     ]
     for (folder, name, want) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             std.sys.Fs.make_dir_all(folder)?
             add_repository("/code/app", index_of([name.clone()]))?
             assert saved(folder) == want
@@ -137,7 +137,7 @@ test "different capitals or accents still match, and a whole saved folder counts
 }
 
 test "files saved in git stop a plan and are named" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         install()?
         add_repository("/code/app", unhex(REAL_V2))?
         assert strays() == "react/index.js: saved in git; react/patch.js: saved in git"

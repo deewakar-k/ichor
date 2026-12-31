@@ -37,7 +37,7 @@ priv fn burn() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
 
 /// Cleans projects `a` and `b` with `changes` allowed before the power goes. Answers whether the
 /// clean got to its end.
-priv fn clean_until(changes: u64, late: bool) -> bool needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
+priv fn clean_until(changes: u64, late: bool) -> bool needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
     let batch: Vec<FrozenItem> = []
     for name in ["a", "b"] { make_named(name)? }
     std.sys.Fs.make_dir_all("/Users/me/Library/Application Support")?
@@ -71,7 +71,7 @@ test "cut the power anywhere, and the journal still agrees with the disk" {
         let cuts: u64 = 0
         while !finished {
             assert cuts < 60
-            provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+            provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
                 finished = clean_until(cuts, late)?
                 for name in ["a", "b"] {
                     let state = state_of(name)
@@ -90,7 +90,7 @@ test "cut the power anywhere, and the journal still agrees with the disk" {
 }
 
 test "a finished clean is recorded in full, readable only by the person" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         make_named("a")?
         make_named("refused")?
         let r = receipt_for("a refused", false)?
@@ -102,7 +102,7 @@ test "a finished clean is recorded in full, readable only by the person" {
         assert j.entries[0].state is .Moved { landed: "/Users/me/.Trash/node_modules a" }
         assert j.entries[1].state is .Failed { reason: "the disk is full" }
     }
-    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         let work = std.r#test.TempDir.with_prefix("ichor-journal")?
         defer std.r#test.TempDir.close_quiet(move work)
         std.sys.Fs.make_dir_all("${work.path()}/Library/Application Support")?
@@ -114,11 +114,11 @@ test "a finished clean is recorded in full, readable only by the person" {
 }
 
 test "when the journal can't be written, nothing moves" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         assert !clean_until(0, false)?
         assert std.sys.Fs.exists("/Users/me/code/a/node_modules")? && std.sys.Fs.exists("/Users/me/code/b/node_modules")?
     }
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen, PretendTrash } {
         make_named("a")?
         // Something that isn't a folder is in the way of the journal.
         std.sys.Fs.make_dir_all("/Users/me/Library/Application Support")?
@@ -131,7 +131,7 @@ test "when the journal can't be written, nothing moves" {
 }
 
 test "journals are read newest first, and a damaged one is reported, not hidden" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         assert read_journals("/Users/me").journals.is_empty()
         for id in ["100", "300", "200"] { save_journal(Journal { version: 1, id: id.clone(), entries: [] }, "/Users/me")? }
         let folder = journal_folder("/Users/me")
@@ -154,7 +154,7 @@ priv layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a move that can't be recorded stops the clean and shows where the folder is" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_named("a")?
         make_named("b")?
         provide { FullDisk, OneByOne } { provide { PretendTrash } {

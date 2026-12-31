@@ -15,11 +15,11 @@ priv fn add_neglected_home() needs { std.sys.Env.TestControl, std.sys.Fs, std.sy
 const LOOKING: str = "looking further...\r                  \r"
 
 test "deep finds the forgotten projects, once each, and nothing in closed places" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_neglected_home()?
         assert found_by("scan")? == "/Users/me: code/app, code/clients/chat, npm, ollama"
         assert found_by("scan --deep")? == "/Users/me: Desktop/demo, Documents/2021/portfolio, Documents/2021/portfolio/packages/theme, Old Stuff/shop, code/app, code/clients/chat, npm, ollama, you"
-        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\n12 bytes  package caches\n10 bytes  old project packages\n\nrun ichor clean --deep\n$LOOKING")
+        assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\npackage caches         12 bytes\nold project packages   10 bytes\n\nrun ichor clean --deep\n$LOOKING")
         assert say("--deep", "")? == say("scan --deep", "")?
         let text = say("scan --deep --verbose", "")?.1
         assert text.contains("\nfound by looking further: 12 bytes in 4 items\n") && text.contains("  ~/Desktop/demo/node_modules                             400 days ago  1 thing inside may be yours\n")
@@ -31,7 +31,7 @@ test "deep finds the forgotten projects, once each, and nothing in closed places
 }
 
 test "clean --deep takes the same kinds of things from more places, after the same question" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_neglected_home()?
         let before = everything()?
         assert say("clean --deep", "n\n")?.0 == 1 && everything()? == before
@@ -44,7 +44,7 @@ test "clean --deep takes the same kinds of things from more places, after the sa
 }
 
 test "deep needs no folder and goes with scan and clean only" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         for bad in ["scan /Users/me/code --deep", "undo --deep", "--help --deep", "--version --deep"] { assert say(bad, "y\n")? == (2, "that isn't something ichor understands. try: ichor --help\n") }
         assert say("--help", "")?.1.contains("--deep")
@@ -54,7 +54,7 @@ test "deep needs no folder and goes with scan and clean only" {
 }
 
 test "with nothing found, the hint is to look further, and then to name a folder" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Env.Test.set("NO_COLOR", "1")
         std.sys.Fs.make_dir_all("/Users/me/empty")?
@@ -75,7 +75,7 @@ priv layer OtherDrive: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "ichor never goes into another drive" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         add_npm_cache("/Users/me")?
         for path in ["drive/theirs", "code/drive/theirs", "Backup/drive/theirs"] { add_app("/Users/me/$path")? }
@@ -94,7 +94,7 @@ test "ichor never goes into another drive" {
 }
 
 test "installers are counted by name, directly in downloads, and never moved" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         for name in ["a.dmg", "b.PKG", "c.xip", "d.iso", "notes.txt", "dmg", "folder/e.dmg"] { put("/Users/me/Downloads/$name", "0123456789")? }
         std.sys.Fs.symlink("/Users/me/Downloads/notes.txt", "/Users/me/Downloads/f.dmg")?

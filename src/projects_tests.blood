@@ -24,7 +24,7 @@ priv fn report(dir: str) -> str needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
 }
 
 test "projects at any depth are ranked largest first, with ties in path order" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/small", 10)?
         add_project("/code/clients/chat", 500)?
         add_project("/code/tie-b", 40)?
@@ -36,7 +36,7 @@ test "projects at any depth are ranked largest first, with ties in path order" {
 }
 
 test "only dependency bytes count, not the project's own files" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         std.sys.Fs.write("/code/app/video.mov", Vec.filled(9000, 120))?
         assert report("/code") == "10 /code/app without 0"
@@ -44,14 +44,14 @@ test "only dependency bytes count, not the project's own files" {
 }
 
 test "the scanned folder can itself be the project" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code", 10)?
         assert report("/code") == "10 /code without 0"
     }
 }
 
 test "projects inside node_modules belong to the outer project and count once" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         add_project("/code/app/node_modules/nested", 25)?
         assert report("/code") == "37 /code/app without 0"
@@ -59,14 +59,14 @@ test "projects inside node_modules belong to the outer project and count once" {
 }
 
 test "a lookalike is listed as protected, not measured and not searched" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/photos/node_modules/inner", 25)?
         assert report("/code") == "protected /code/photos/node_modules: no package.json beside it"
     }
 }
 
 test "links to projects outside are ignored" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/outside/secret", 50)?
         add_project("/code/app", 10)?
         std.sys.Fs.symlink("/outside", "/code/link")?
@@ -76,7 +76,7 @@ test "links to projects outside are ignored" {
 }
 
 test "an empty folder has no projects and a missing one is an error" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all("/code")?
         assert report("/code") == ""
         assert report("/nowhere") == "io: No such file or directory"
@@ -84,7 +84,7 @@ test "an empty folder has no projects and a missing one is an error" {
 }
 
 test "locked folders are reported and the rest is still ranked, on a real disk" {
-    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         let work = std.r#test.TempDir.with_prefix("ichor-projects")?
         defer std.r#test.TempDir.close_quiet(move work)
         let code = work.path().clone()
@@ -112,7 +112,7 @@ priv layer FreshFile: std.sys.Fs needs { std.sys.Fs } {
 
 test "new source code or a new commit counts as using the project, however old the build is" {
     for place in ["src/deep", ".git/refs/heads", "node_modules/lib"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             add_project("/code/app", 10)?
             add_project("/code/other", 10)?
             std.sys.Fs.make_dir_all("/code/app/$place")?

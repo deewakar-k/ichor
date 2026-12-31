@@ -5,7 +5,7 @@ Package {
     deps: [Dep { name: "ichor", caps: [.Clock, .Env, .Fs, .Scheduler, .Stdio] }]
     ffi: Ffi {
         symbols: [
-            "renamex_np", "open", "close", "getattrlistbulk", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "NSFileManager", "NSString", "NSURL", "defaultManager", "stringWithUTF8String:",
+            "renamex_np", "open", "close", "getattrlistbulk", "proc_listallpids", "proc_pidpath", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "NSFileManager", "NSString", "NSURL", "defaultManager", "stringWithUTF8String:",
             "fileURLWithPath:", "trashItemAtURL:resultingItemURL:error:", "path", "UTF8String", "code",
         ]
         macos: Link { frameworks: ["Foundation"] }

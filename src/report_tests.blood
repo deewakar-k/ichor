@@ -2,17 +2,17 @@
 namespace ichor
 
 test "a complete scan as JSON" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/clients/chat", 90)?
         add_project("/code/shop", 500)?
         std.sys.Fs.make_dir_all("/code/photos/node_modules")?
 
-        assert report_on("/code/")?.to_json_line() == "{\"schema_version\":2,\"root\":\"/code\",\"searched\":[\".\"],\"deep\":false,\"only\":[],\"excluded\":[],\"complete\":true,\"measured_bytes\":590,\"items\":[{\"kind\":\"dependencies\",\"path\":\"shop/node_modules\",\"owner\":\"shop\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"bytes\":500,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"shop/package.json\",\"shop/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"shop\",\"strays\":[{\"path\":\"shop/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true,\"left_alone\":null},{\"kind\":\"dependencies\",\"path\":\"clients/chat/node_modules\",\"owner\":\"clients/chat\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"bytes\":90,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"clients/chat/package.json\",\"clients/chat/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"clients/chat\",\"strays\":[{\"path\":\"clients/chat/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true,\"left_alone\":null}],\"protected\":[{\"path\":\"photos/node_modules\",\"reason\":\"no package.json beside it\"}],\"issues\":[]}"
+        assert report_on("/code/")?.to_json_line() == "{\"schema_version\":2,\"root\":\"/code\",\"searched\":[\".\"],\"deep\":false,\"only\":[],\"excluded\":[],\"complete\":true,\"measured_bytes\":590,\"items\":[{\"kind\":\"dependencies\",\"path\":\"shop/node_modules\",\"owner\":\"shop\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"bytes\":500,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"shop/package.json\",\"shop/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"shop\",\"strays\":[{\"path\":\"shop/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true,\"left_alone\":null,\"app_open\":null},{\"kind\":\"dependencies\",\"path\":\"clients/chat/node_modules\",\"owner\":\"clients/chat\",\"last_changed\":\"1970-01-01T00:00:00Z\",\"bytes\":90,\"complete\":true,\"contents\":{\"files\":1,\"folders\":1,\"links\":0,\"others\":0},\"evidence\":[\"clients/chat/package.json\",\"clients/chat/yarn.lock\"],\"restore_command\":\"yarn install\",\"restore_folder\":\"clients/chat\",\"strays\":[{\"path\":\"clients/chat/node_modules/lib\",\"reason\":\"not an installed package\"}],\"contents_checked\":true,\"left_alone\":null,\"app_open\":null}],\"protected\":[{\"path\":\"photos/node_modules\",\"reason\":\"no package.json beside it\"}],\"issues\":[]}"
     }
 }
 
 test "an empty folder is complete, with empty lists" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         std.sys.Fs.make_dir_all("/code")?
         assert report_on("/code")?.to_json_line() == "{\"schema_version\":2,\"root\":\"/code\",\"searched\":[\".\"],\"deep\":false,\"only\":[],\"excluded\":[],\"complete\":true,\"measured_bytes\":0,\"items\":[],\"protected\":[],\"issues\":[]}"
     }
@@ -28,7 +28,7 @@ priv layer LockedInReport: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "an incomplete scan says so at the top, on the item, and in issues" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         add_project("/code/fine", 5)?
         std.sys.Fs.make_dir_all("/code/app/node_modules/locked")?
@@ -46,7 +46,7 @@ test "an incomplete scan says so at the top, on the item, and in issues" {
 
 // On a real disk, because `MemFs` treats a backslash in a name as a folder separator.
 test "a hostile name survives exactly, yet nothing dangerous is printed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.Host, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         let work = std.r#test.TempDir.with_prefix("ichor-report")?
         defer std.r#test.TempDir.close_quiet(move work)
         let name = "a\"\\\n\t\u{1b}[2J\u{7f}\u{9b}\u{202e} é🩸"
@@ -70,7 +70,7 @@ test "the way to get dependencies back follows the lockfile" {
         ("package-lock.json npm-shrinkwrap.json", "npm ci"), ("package-lock.json yarn.lock", ""),
     ]
     for (lockfiles, want) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             std.sys.Fs.make_dir_all("/code/app/node_modules")?
             std.sys.write_text("/code/app/package.json", "{}")?
             for name in lockfiles.split(" ") { std.sys.write_text("/code/app/$name", "")? }
@@ -83,7 +83,7 @@ test "the way to get dependencies back follows the lockfile" {
 }
 
 test "an app in a workspace is restored from the top of the workspace" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         let item = report_on("/code")?.items[1].clone()
         assert item.path == "shop/packages/admin/node_modules"
@@ -105,7 +105,7 @@ priv fn change_date(path: str) -> str needs { std.sys.Fs, std.tasks.Tasks, Shelv
 }
 
 test "a project's date is its newest change, wherever that is" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         std.sys.Fs.make_dir_all("/code/app/src/deep")?
         std.sys.write_text("/code/app/src/deep/main.js", "x")?
@@ -123,7 +123,7 @@ test "a project's date is its newest change, wherever that is" {
 }
 
 test "neighbours and links don't change a project's date, but its own apps do" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         add_project("/code/shop-two", 10)?
         std.sys.write_text("/outside.txt", "x")?
@@ -137,7 +137,7 @@ test "neighbours and links don't change a project's date, but its own apps do" {
 }
 
 test "a project with an unreadable folder has no date" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         add_project("/code/fine", 10)?
         std.sys.Fs.make_dir_all("/code/app/src/locked")?
@@ -157,7 +157,7 @@ priv layer UnreadableSource: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "one unreadable source file is enough to say unknown" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         std.sys.write_text("/code/app/secret.js", "x")?
         provide { UnreadableSource, OneByOne } { assert change_date("app") == "unknown" }

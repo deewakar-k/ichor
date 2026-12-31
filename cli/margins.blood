@@ -31,7 +31,7 @@ priv layer Margins: std.sys.Stdio needs { std.sys.Stdio } {
 }
 
 /// Runs the command, with room around what it prints when a person is looking.
-pub fn start(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Shelves, ichor.Trash } {
+pub fn start(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, ichor.Apps, ichor.Shelves, ichor.Trash } {
     if args.contains("--json") || !std.sys.Stdio.is_tty(1) { return run(args) }
     if (try std.sys.Stdio.write_out("\n")).ok() is .None { return 1 }
     provide { Margins } { run(args) }

@@ -75,7 +75,7 @@ priv fn as_measured(item: ReportItem, seen: Vec<Seen>) -> bool {
 
 /// What is different now, in words, or `None` when everything is exactly as it was. Runs every
 /// check again, then takes the second picture last, as close as possible to acting.
-priv fn what_changed(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+priv fn what_changed(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
     let checked = recheck(frozen, now, home, ours)
     let .Some(after) = picture(frozen.target) else {
         let gone = (try std.sys.Fs.stat(frozen.target)).ok() is .None
@@ -89,7 +89,7 @@ priv fn what_changed(frozen: FrozenItem, now: std.time.Timestamp, home: str, our
 
 /// Why the item would be left alone now, or `None` when it wouldn't. Looks only at its own project, or
 /// only at that cache.
-priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
     try {
         if std.sys.Fs.resolve(frozen.target)? != frozen.target { return .Some("the folder it was in is somewhere else now") }
         let report = look_again(frozen.item, frozen.root, frozen.within, ours)?
@@ -103,8 +103,14 @@ priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Ve
 }
 
 /// A fresh report on nothing but `item`'s own cache or project.
-priv fn look_again(item: ReportItem, root: str, within: str, ours: Vec<Touched>) -> Report needs { std.sys.Fs, std.tasks.Tasks, Shelves } fails { std.sys.IoError, NotDirectory } {
+priv fn look_again(item: ReportItem, root: str, within: str, ours: Vec<Touched>) -> Report needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } fails { std.sys.IoError, NotDirectory } {
     if item.kind == PACKAGE_CACHE { return report_on_cache(root, item.path, item.owner) }
+    if item.kind == APP_CACHE {
+        let report = report_from(root, ["."], no_projects())
+        add_app_caches(mut report, root, .Some(item.path.clone()))
+        settle_report(mut report)
+        return report
+    }
     report_from(root, ["."], scan_from(within, std.path.normalize(std.path.join(root, item.owner)), ours)?)
 }
 

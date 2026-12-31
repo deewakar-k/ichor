@@ -9,7 +9,7 @@ priv fn add_varied_home() needs { std.sys.Env.TestControl, std.sys.Fs, std.sys.S
 }
 
 /// What `flags` leave of the clean, as the owners or kinds in the batch.
-priv fn left_by(flags: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+priv fn left_by(flags: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Apps, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
     let _ = say("scan --json $flags", "")?
     let r = std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?
     let names = [(if i.kind == "package_cache" { i.owner } else { i.kind }).clone() for i in r.items]
@@ -24,16 +24,16 @@ test "each filter keeps exactly what it names, and an exclusion always wins" {
         ("--only node_modules", "dependencies dependencies"), ("--only next", "next_output"), ("--exclude caches,next", "dependencies dependencies"),
         ("--only npm --exclude npm", ""), ("--only npm --exclude caches", ""), ("--only uv", ""),
     ]
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_varied_home()?
         for (flags, want) in cases { assert left_by(flags)? == want }
     }
 }
 
 test "clean takes only what the filter leaves, and the next step repeats the filter" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_varied_home()?
-        assert say("scan --only npm", "")? == (0, "12 bytes can be cleaned\n\n12 bytes  npm cache\n\nrun ichor clean --only npm\n")
+        assert say("scan --only npm", "")? == (0, "12 bytes can be cleaned\n\nnpm cache   12 bytes\n\nrun ichor clean --only npm\n")
         assert say("scan --deep --exclude bun,go --only caches", "")?.1.contains("\nrun ichor clean --deep --only caches --exclude bun,go\n")
         let (status, out) = say("clean --only npm", "y\n")?
         assert status == 0 && out.split("[y/N]").len() == 2 && out.contains("12 bytes moved to the trash")
@@ -51,7 +51,7 @@ test "clean takes only what the filter leaves, and the next step repeats the fil
 }
 
 test "an unknown name, or none at all, stops everything" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_varied_home()?
         for bad in ["clean --only nmp", "clean --exclude bnu", "clean --only npm,", "clean --only npm,nmp", "scan --only NPM", "clean --only npm --exclude x"] {
             let (status, out) = say(bad, "y\n")?
@@ -64,7 +64,7 @@ test "an unknown name, or none at all, stops everything" {
 }
 
 test "filters work on what is only shown, too" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_samples("/Users/me")?
         assert left_by("--only ai")? == "ai_models ai_sessions" && left_by("--only apps,logs")? == "app_cache app_cache logs" && left_by("--only xcode")? == "xcode xcode"
@@ -73,9 +73,9 @@ test "filters work on what is only shown, too" {
 }
 
 test "a filter for one tool is answered by that tool's name" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_varied_home()?
-        assert say("scan --only npm,bun", "")?.1.contains("42 bytes  package caches\n") && say("scan --only npm,node_modules", "")?.1.contains("12 bytes  npm cache\n")
-        assert say("scan --only caches", "")?.1.contains("  package caches\n") && say("clean --only bun", "n\n")?.1.contains("30 bytes  bun cache\n")
+        assert say("scan --only npm,bun", "")?.1.contains("package caches   42 bytes\n") && say("scan --only npm,node_modules", "")?.1.contains("npm cache              12 bytes\n")
+        assert say("scan --only caches", "")?.1.contains("\npackage caches ") && say("clean --only bun", "n\n")?.1.contains("bun cache   30 bytes\n")
     }
 }

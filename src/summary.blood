@@ -18,12 +18,12 @@ pub fn Report.summary(report: Report, s: Style) -> str {
     }
     let out = "${paint(s, .Key, human_size(batch.measured_bytes))} can be cleaned\n\n"
     let groups = groups_in(batch)
+    let column = name_column([asked_name(batch, g.kind) for g in groups])
     let widest: u64 = 0
     for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
     for g in groups {
         let size = human_size(g.bytes)
-        // Everything starts at the same edge as the total above.
-        out.push("${paint(s, .Strong, size)}${std.text.repeat(" ", widest - size.len())}  ${paint(s, .Dim, asked_name(batch, g.kind))}\n")
+        out.push("${paint(s, .Dim, padded(asked_name(batch, g.kind), column))}   ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}\n")
     }
     out
 }

@@ -1,0 +1,31 @@
+/// Tells which apps are open, by looking at where every running program was started from.
+namespace ichor.trash
+
+pub shareable extern service Programs {
+    fn list_programs(mut into: [u8]) -> i32 = "proc_listallpids"
+    fn path_of_program(id: i32, mut into: [u8]) -> i32 = "proc_pidpath"
+}
+
+/// Room for many more programs than a Mac runs at once, four bytes each.
+const PROGRAM_ROOM: u64 = 131_072
+const PATH_ROOM: u64 = 4_096
+
+pub layer RunningApps: ichor.Apps needs { Programs } {
+    fn is_open(bundle: str) -> Option<bool> {
+        let ids: Vec<u8> = Vec.filled(PROGRAM_ROOM, 0)
+        let count = Programs.list_programs(mut ids)
+        // A full list may be missing some, and an empty one can't be true: ichor itself is running.
+        if count <= 0 || count.to_u64() * 4 >= PROGRAM_ROOM { return .None }
+        let path: Vec<u8> = Vec.filled(PATH_ROOM, 0)
+        for i in 0..count.to_u64() {
+            let id: u64 = 0
+            for b in 0..4u64 { id = id * 256 + ids[i * 4 + 3 - b].to_u64() }
+            let length = Programs.path_of_program(id.to_i32(), mut path)
+            // Programs that just ended, or belong to the system, have no path to tell.
+            if length <= 0 || length.to_u64() > PATH_ROOM { continue }
+            let text = (try path[0..length.to_u64()].to_str()).ok() ?? continue
+            if text.contains("/$bundle/") { return .Some(true) }
+        }
+        .Some(false)
+    }
+}

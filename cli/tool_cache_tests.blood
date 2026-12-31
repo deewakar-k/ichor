@@ -40,14 +40,14 @@ priv fn add_tool_cache(home: str, cache: str) needs { std.sys.Fs } fails { std.s
 }
 
 /// The one cache in the scan, or `None` when it wasn't counted.
-priv fn only_cache() -> Option<ichor.ReportItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+priv fn only_cache() -> Option<ichor.ReportItem> needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Apps, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
     for i in scanned()?.items { if i.kind == "package_cache" { return .Some(i.clone()) } }
     .None
 }
 
 test "every tool's cache is found, cleaned and put back, and what sits beside it stays" {
     for (tool, cache) in CLEANABLE {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             std.sys.write_text("/Users/me/$cache/.DS_Store", "")?
@@ -63,7 +63,7 @@ test "every tool's cache is found, cleaned and put back, and what sits beside it
 }
 
 test "all of them together still ask one question" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_bun_cache("/Users/me")?
@@ -80,7 +80,7 @@ test "all of them together still ask one question" {
 
 test "pnpm's store and go's modules are shown and never moved" {
     for (tool, cache) in ONLY_SHOWN {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             let .Some(item) = only_cache()? else { assert false; return }
@@ -102,7 +102,7 @@ test "anything a tool didn't name keeps its cache where it is" {
         ("Library/Caches/go-build", "fuzz/x/f/FuzzX/12ab"), ("Library/Caches/go-build", "notes.txt"), ("Library/Caches/go-build", "0/x"), ("Library/Caches/go-build", "000/$SUM-a"), ("Library/Caches/go-build", "00/zz${SUM[2..64]}-a"), ("Library/Caches/go-build", "00/notes"), ("Library/Caches/go-build", "00/$SUM-x"), ("Library/Caches/go-build", "00/$SHA-a"),
     ]
     for (cache, extra) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             put("/Users/me/$cache/$extra", "x")?
@@ -120,7 +120,7 @@ test "a link inside, even with a fitting name, keeps the cache where it is" {
         ("Library/Caches/pip", "http"), ("Library/Caches/pip", "http-v2/6/ab"), (".cargo/registry", "src/x-1949cf8c6b5b557f"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/x-1.0.0"), ("Library/Caches/go-build", "01"), ("Library/Caches/go-build", "00/$SUM-d"),
     ]
     for (cache, link) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             put("/Users/me/photos/a.jpg", "x")?
@@ -137,7 +137,7 @@ test "the right place without the tool's own mark isn't counted" {
         ("Library/Caches/pip", "http-v2", "photos"), (".cargo/registry", "CACHEDIR.TAG", "tag"), ("Library/Caches/go-build", "README", "readme.txt"), ("Library/Caches/go-build", "00", "photos"), ("go/pkg/mod", "cache/download", "cache/photos"),
     ]
     for (cache, from, to) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             if from == "" {
@@ -148,7 +148,7 @@ test "the right place without the tool's own mark isn't counted" {
         }
     }
     for cache in [".cache/uv", ".cargo/registry"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/Users/me", cache)?
             std.sys.write_text("/Users/me/$cache/CACHEDIR.TAG", "a list of my tags")?
@@ -159,7 +159,7 @@ test "the right place without the tool's own mark isn't counted" {
 
 test "a cache reached through a link is named, never followed" {
     for (_, cache) in CLEANABLE {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
             set_up()?
             add_tool_cache("/outside", cache)?
             let top = cache.split("/")[0]
@@ -181,7 +181,7 @@ priv layer ShownOnlyClosed: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "the short pages don't measure pnpm's store or go's modules" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         for (_, cache) in ONLY_SHOWN { add_tool_cache("/Users/me", cache)? }
         provide { ShownOnlyClosed, ichor.OneByOne } { provide { PretendTrash } {

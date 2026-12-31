@@ -30,7 +30,7 @@ pub const QUESTION: str = "move to the trash? [y/N] "
 
 /// How to get `item` back, for the end of its line.
 priv fn way_back(item: ReportItem) -> str {
-    if item.kind == PACKAGE_CACHE { return "refills itself" }
+    if item.kind == PACKAGE_CACHE || item.kind == APP_CACHE { return "refills itself" }
     if item.kind == NEXT_OUTPUT { return "rebuild the app" }
     if item.restore_command == "" { "unclear how to get it back" } else { item.restore_command.clone() }
 }
@@ -39,5 +39,6 @@ priv fn way_back(item: ReportItem) -> str {
 priv fn consequence(kind: str) -> str {
     if kind == DEPENDENCIES { return "reinstall before next use" }
     if kind == NEXT_OUTPUT { return "the next build takes longer" }
+    if kind == APP_CACHE { return "the app loads slower once" }
     "downloads again when needed"
 }

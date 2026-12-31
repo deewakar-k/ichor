@@ -1,0 +1,95 @@
+/// App caches go only while their app is closed. The shapes were copied from the real apps.
+namespace ichor.cli
+
+const LONG: str = "65101baf3727d728b66fa62f50cda7f2d3989601"
+const SLACK: str = "Library/Application Support/Slack/Cache"
+const SPOTIFY: str = "Library/Caches/com.spotify.client"
+
+priv fn files_of_app(cache: str) -> Vec<str> {
+    if cache.ends_with("/CachedData") { return ["$LONG/chrome/js/a_0", "$LONG/exthost/x/anything.node"] }
+    if cache.ends_with("/Data") { return ["00/$LONG.file", "af/$LONG.file"] }
+    ["Cache_Data/index", "Cache_Data/1e2ff3c4a5b6c7d8_0", "Cache_Data/1e2ff3c4a5b6c7d8_s", "Cache_Data/index-dir/the-real-index", "No_Vary_Search/journal.baj", "No_Vary_Search/snapshot.baf"]
+}
+
+priv fn add_app_cache(cache: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in files_of_app(cache) { put("/Users/me/$cache/$file", "0123456789")? }
+}
+
+/// Says that Slack is open, and that nothing is known about Cursor.
+priv layer SlackOpen: ichor.Apps { fn is_open(bundle: str) -> Option<bool> { if bundle == "Cursor.app" { .None } else { .Some(bundle == "Slack.app") } } }
+
+priv fn reason_for(path: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Apps, ichor.Shelves, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+    for i in scanned()?.items { if i.path == path { return i.left_alone.clone() ?? "can go" } }
+    "not listed"
+}
+
+test "a closed app's cache is cleaned, and its logins and settings are never touched" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        for (_, _, cache) in ichor.APP_CACHES { add_app_cache(cache)? }
+        for private in ["$SPOTIFY/Default/Cookies", "$SPOTIFY/settings.dat", "$SPOTIFY/Browser/Local Storage/leveldb/1.ldb", "Library/Application Support/Slack/Cookies", "Library/Application Support/Cursor/User/settings.json"] { put("/Users/me/$private", "mine")? }
+        assert say("scan --only apps", "")? == (0, "360 bytes can be cleaned\n\napp caches   360 bytes\n\nrun ichor clean --only apps\n")
+        assert say("clean --only apps", "y\n")?.0 == 0
+        for (_, _, cache) in ichor.APP_CACHES { assert !std.sys.Fs.exists("/Users/me/$cache")? }
+        for private in ["$SPOTIFY/Default/Cookies", "$SPOTIFY/settings.dat", "$SPOTIFY/Browser/Local Storage/leveldb/1.ldb", "Library/Application Support/Slack/Cookies", "Library/Application Support/Cursor/User/settings.json"] { assert std.sys.Fs.exists("/Users/me/$private")? }
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.exists("/Users/me/$SLACK/Cache_Data/index")?
+    }
+}
+
+test "an open app keeps its cache, and so does one nobody can tell about" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        for cache in [SLACK, "Library/Application Support/Cursor/Cache", "$SPOTIFY/Data"] { add_app_cache(cache)? }
+        provide { SlackOpen } {
+            assert reason_for(SLACK)? == "slack is open" && reason_for("Library/Application Support/Cursor/Cache")? == "can't tell if cursor is open" && reason_for("$SPOTIFY/Data")? == "can go"
+            assert say("clean", "y\n")?.0 == 0
+        }
+        assert std.sys.Fs.exists("/Users/me/$SLACK")? && std.sys.Fs.exists("/Users/me/Library/Application Support/Cursor/Cache")? && !std.sys.Fs.exists("/Users/me/$SPOTIFY/Data")?
+    }
+}
+
+/// Slack is closed until the file `/slack` appears.
+priv layer SlackStarts: ichor.Apps needs { std.sys.Fs } { fn is_open(bundle: str) -> Option<bool> { .Some(bundle == "Slack.app" && (std.sys.Fs.exists("/slack") ?? true)) } }
+/// The person opens Slack before answering.
+priv layer OpensSlack: std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        std.sys.write_text("/slack", "")?
+        std.sys.Stdio.read_in(mut into)?
+    }
+    ..
+}
+
+test "opening the app while ichor waits for the answer takes its cache out" {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        add_app_cache(SLACK)?
+        provide { SlackStarts, OpensSlack } {
+            let (status, out) = say("clean", "y\n")?
+            assert status == 3 && out.contains("skipped:\n  ~/$SLACK  slack is open\n")
+        }
+        assert std.sys.Fs.exists("/Users/me/$SLACK/Cache_Data/index")?
+    }
+}
+
+test "anything an app didn't name keeps its cache, and a wrong shape isn't counted" {
+    let cases: Vec<(str, str)> = [
+        (SLACK, "notes.txt"), (SLACK, "Cookies/x"), (SLACK, "Cache_Data/photo.jpg"), (SLACK, "Cache_Data/1e2ff3c4a5b6c7d8_9"), (SLACK, "Cache_Data/mynotes000000000_0"), (SLACK, "Cache_Data/index-dir/x"), (SLACK, "No_Vary_Search/x"), (SLACK, "Cache_Data/other/x"),
+        ("$SPOTIFY/Data", "song.mp3"), ("$SPOTIFY/Data", "00/song.mp3"), ("$SPOTIFY/Data", "zz/$LONG.file"), ("$SPOTIFY/Data", "00/$LONG.mp3.file"),
+        ("Library/Application Support/Cursor/CachedData", "mine/x"), ("Library/Application Support/Cursor/CachedData", "x.txt"),
+    ]
+    for (cache, extra) in cases {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_app_cache(cache)?
+            put("/Users/me/$cache/$extra", "x")?
+            assert reason_for(cache)? == "1 thing inside may be yours"
+        }
+    }
+    for (cache, file) in [(SLACK, "photo.jpg"), (SLACK, "Cache_Data/photo.jpg"), ("$SPOTIFY/Data", "photo.jpg"), ("Library/Application Support/Cursor/CachedData", "photo.jpg")] {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            put("/Users/me/$cache/$file", "x")?
+            assert reason_for(cache)? == "not listed" && say("scan --verbose", "")?.1.contains("  it doesn't look like ")
+        }
+    }
+}

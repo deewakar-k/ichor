@@ -1,0 +1,10 @@
+/// Only looks at the names of running programs.
+namespace ichor.trash
+
+test "the program that is running these tests is found, and an app that doesn't exist isn't" {
+    provide { Programs, RunningApps } {
+        assert ichor.Apps.is_open("No Such App Anywhere.app") == .Some(false)
+        // Finder is always open on a Mac somebody is using.
+        assert ichor.Apps.is_open("Finder.app") == .Some(true)
+    }
+}

@@ -34,8 +34,8 @@ test "the short list is the total, then one line for each kind, and the sizes ad
     assert r.summary(plain()) == """
 9.1 MB can be cleaned
 
-5.1 MB  old project packages
-4.0 MB  old next.js builds
+old project packages   5.1 MB
+old next.js builds     4.0 MB
 
 """
     let total: u64 = 0
@@ -83,7 +83,7 @@ test "both lists clean hostile names, and color changes no words" {
     r.protected.push(Finding { path: "x\u{1b}[2Jy", reason: "no package.json beside it" })
     r.root = "/x\u{1b}[2Jy"
     let color = Style { color: true, unicode: true }
-    assert r.summary(plain()).contains("  x\\x1b[2Jy\n") && r.details(plain(), today(), 0).split("x\\x1b[2Jy").len() == 4
+    assert r.summary(plain()).contains("\nx\\x1b[2Jy ") && r.details(plain(), today(), 0).split("x\\x1b[2Jy").len() == 4
     for (text, colored) in [(r.summary(plain()), r.summary(color)), (r.details(plain(), today(), 0), r.details(color, today(), 0))] {
         assert !text.contains("\u{1b}") && colored.contains("\u{1b}[") && uncolored(colored) == text
     }

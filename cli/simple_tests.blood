@@ -2,15 +2,15 @@
 namespace ichor.cli
 
 test "scan, clean and undo in as few words as possible" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
         add_app("/Users/me/code/album")?
         std.sys.write_text("/Users/me/code/album/node_modules/wedding.jpg", "12345")?
-        let list = "16 bytes can be cleaned\n\n12 bytes  package caches\n4 bytes   old project packages\n"
+        let list = "16 bytes can be cleaned\n\npackage caches         12 bytes\nold project packages    4 bytes\n"
         assert say("scan", "")? == (0, "$list\nrun ichor clean\n") && say("", "")? == say("scan", "")?
         // Cleaning always covers the whole home folder, so a scan of one folder doesn't lead there.
-        assert say("scan /Users/me/code", "")? == (0, "4 bytes can be cleaned\n\n4 bytes  old project packages\n")
+        assert say("scan /Users/me/code", "")? == (0, "4 bytes can be cleaned\n\nold project packages   4 bytes\n")
         assert say("clean", "n\n")? == (1, "$list\nmove to the trash? [y/N] \nnothing moved\n")
         assert say("clean", "y\n")? == (0, "$list\nmove to the trash? [y/N] \n16 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n")
         assert say("scan", "")? == (0, "nothing to clean\n\n7 bytes left alone. see why: ichor scan --verbose\n")
@@ -20,7 +20,7 @@ test "scan, clean and undo in as few words as possible" {
 }
 
 test "an empty home is one line and one hint" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         std.sys.Env.Test.set("HOME", "/Users/me")
         std.sys.Env.Test.set("NO_COLOR", "1")
         std.sys.Stdio.Capture.set_tty(true)
@@ -32,12 +32,12 @@ test "an empty home is one line and one hint" {
 }
 
 test "what couldn't be read is one line, and --verbose names it" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         std.sys.Fs.make_dir_all("/Users/me/code/locked")?
         provide { Locked, ichor.OneByOne } { provide { PretendTrash } {
             let missed = "\n1 item couldn't be read, so there may be more. see which: ichor scan --verbose\n"
-            assert say("scan", "")? == (3, "4 bytes can be cleaned\n\n4 bytes  old project packages\n\nrun ichor clean\n$missed")
+            assert say("scan", "")? == (3, "4 bytes can be cleaned\n\nold project packages   4 bytes\n\nrun ichor clean\n$missed")
             assert say("clean", "n\n")?.1.ends_with(missed)
             let text = say("scan --verbose", "")?.1
             assert text.contains("at least 4 bytes can be cleaned") && text.ends_with("\n  ~/code/locked: permission denied\n")
@@ -48,7 +48,7 @@ test "what couldn't be read is one line, and --verbose names it" {
 }
 
 test "undo and clean still explain anything that didn't go to plan" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         assert say("clean", "y\n")?.0 == 0
         std.sys.Fs.make_dir_all("$APP/installed-again")?
@@ -66,7 +66,7 @@ priv layer OtherAppTrash: ichor.Trash needs { std.sys.Fs } {
 }
 
 test "when macos won't let this app undo, ichor says what will work" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later } {
         set_up()?
         provide { PretendTrash } { assert say("clean", "y\n")?.0 == 0 }
         provide { OtherAppTrash } {

@@ -77,10 +77,38 @@ test "only npm's and bun's own cache folders are allowed among the hidden ones" 
     assert cache_judged("/Users/me", ".npm/_cacache", "another tool") == .Some("only shown for now")
 }
 
+/// Why a judged, closed app cache in `home` is left alone, after `change`.
+priv fn app_judged(home: str, change: fn(mut ReportItem)) -> Option<str> {
+    let r = sample()
+    r.root = "/Users/me"
+    let item = sample_item("slack", APP_CACHE, 5_200_000)
+    item.path = "Library/Application Support/Slack/Cache"
+    item.contents_checked = true
+    item.app_open = .Some(false)
+    change(mut item)
+    r.items = [move item]
+    r.judge(today(), home)
+    r.items[0].left_alone.clone()
+}
+
+test "an app cache may go only from its exact place, closed, quiet and fully read" {
+    assert app_judged("/Users/me", { _i => }) is .None
+    assert app_judged("/Users/me", { i => i.app_open = .Some(true) }) == .Some("slack is open")
+    assert app_judged("/Users/me", { i => i.app_open = .None }) == .Some("can't tell if slack is open")
+    assert app_judged("/Users/me", { i => i.last_changed = .Some(std.time.format_rfc3339(today())) }) == .Some("in use right now")
+    assert app_judged("/Users/me", { i => i.complete = false }) == .Some("couldn't be fully read")
+    assert app_judged("/Users/me", { i => i.contents_checked = false }) == .Some("couldn't be checked for files of your own")
+    assert app_judged("/Users/me", { i => i.path = "Library/Application Support/Slack" }) == .Some("only shown for now")
+    assert app_judged("/Users/me", { i => i.path = "Library/Application Support/Slack/Cache/Cache_Data" }) == .Some("only shown for now")
+    assert app_judged("/Users/you", { _i => }) == .Some("it's outside your home folder")
+    assert app_judged("", { _i => }) == .Some("it isn't clear where your home folder is")
+}
+
 test "no known place sits inside another, so nothing is counted twice" {
     let paths = [path.clone() for (_, _, path, _) in KNOWN_PLACES]
     for (_, path) in CACHES { paths.push(path.clone()) }
+    for (_, _, path) in APP_CACHES { paths.push(path.clone()) }
     let clashes: Vec<str> = []
     for a in 0..paths.len() { for b in 0..paths.len() { if a != b && "${paths[a]}/".starts_with("${paths[b]}/") { clashes.push(paths[a].clone()) } } }
-    assert paths.len() == 35 && clashes.is_empty()
+    assert paths.len() == 37 && clashes.is_empty()
 }

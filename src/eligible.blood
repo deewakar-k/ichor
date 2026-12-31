@@ -26,15 +26,18 @@ priv fn reason_to_leave_alone(item: ReportItem, target: str, now: std.time.Times
     if item.contents.others > 0 { return .Some("holds something that isn't a file, a folder or a link") }
     let .Some(changed) = date_in(item.last_changed) else { return .Some("can't tell if it's in use") }
     // A package cache changes on every install, so only a change just now says something.
-    if item.kind == PACKAGE_CACHE {
+    if item.kind == PACKAGE_CACHE || item.kind == APP_CACHE {
         if now.ns - changed.ns < WORKING_MINUTES * 60 * 1_000_000_000 { return .Some("in use right now") }
     } else if in_use(item.last_changed, now) { return .Some("in use") }
     // Every kind starts out here. It leaves this rule once its own checks for a person's files exist.
-    let known = item.kind == DEPENDENCIES || item.kind == NEXT_OUTPUT || (item.kind == PACKAGE_CACHE && is_movable(item.path) && is_known_tool(item.owner))
+    let for_app = item.kind == APP_CACHE && is_app_cache(item.path)
+    if for_app && item.app_open != .Some(false) { return .Some(if item.app_open is .Some(_) { "${item.owner} is open" } else { "can't tell if ${item.owner} is open" }) }
+    let known = for_app || item.kind == DEPENDENCIES || item.kind == NEXT_OUTPUT || (item.kind == PACKAGE_CACHE && is_movable(item.path) && is_known_tool(item.owner))
     if !known { return .Some("only shown for now") }
     if !item.contents_checked { return .Some("couldn't be checked for files of your own") }
     // The only hidden folders ichor may touch, by their exact places.
     if item.kind == PACKAGE_CACHE && is_cache_place(target, item.owner, home) { return .None }
+    if for_app && home.starts_with("/") && home != "/" && target == "$home/${item.path}" { return .None }
     // Every `.next` is itself hidden by its name, so its project has to be in an allowed place.
     risky_place(if item.kind == NEXT_OUTPUT { std.path.parent(target) ?? "/" } else { target }, home)
 }

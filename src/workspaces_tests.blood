@@ -19,7 +19,7 @@ priv fn admin_protected(reason: str) -> str {
 }
 
 test "shared packages count once although every app links into them" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         std.sys.Fs.make_dir_all("/code/shop/packages/web")?
         std.sys.write_text("/code/shop/packages/web/package.json", "{}")?
@@ -32,7 +32,7 @@ test "shared packages count once although every app links into them" {
 test "an app the workspace lists is proven by the lockfile at the top" {
     for listed in ["[\"packages/*\"]", "[\"packages/admin\"]", "[\"./packages/admin/\"]", "[\"tools\", \"*/admin\"]", "{\"packages\": [\"packages/*\"]}",
         "[\"packages/**\"]", "[\"**\"]", "[\"**/admin\"]", "[\"packages/**/admin\"]", "[\"packages/adm*\"]", "[\"pack*s/*min\"]", "[\"packages/*\", \"!packages/web\"]", "[\"packages/*\", \"!**/test/**\"]"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_shop("{\"workspaces\": $listed}")?
             assert report("/code") == BOTH
             assert report("/code/shop/") == BOTH
@@ -43,7 +43,7 @@ test "an app the workspace lists is proven by the lockfile at the top" {
 test "an app the workspace does not clearly list stays protected" {
     for listed in ["[]", "[\"apps/*\"]", "[\"packages\"]", "[\"*\"]", "[\"packages/*/deep\"]", "[\"packages/*\", \"!packages/admin\"]", "[\"!packages/admin\", \"packages/*\"]", "[\"packages/**\", \"!**/adm*\"]",
         "[\"packages/*x\"]", "[\"packages/admin/**/deep\"]", "[\"packages/{admin,web}\"]", "[\"packages/ad?in\"]", "[\"packages/[a]dmin\"]", "[\"packages/admin*n\"]", "[\"!packages/web\"]", "[\"packages/*\", \"!packages/{admin,web}\"]", "[\"packages/*\", \"!packages/ad?in\"]"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_shop("{\"workspaces\": $listed}")?
             assert report("/code") == admin_protected("the workspace above doesn't list this project")
         }
@@ -52,7 +52,7 @@ test "an app the workspace does not clearly list stays protected" {
 
 test "a malformed workspace list is doubt" {
     for listed in ["7", "[7]", "{}", "\"packages/*\""] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_shop("{\"workspaces\": $listed}")?
             assert report("/code") == admin_protected("the workspace list above can't be understood")
         }
@@ -60,14 +60,14 @@ test "a malformed workspace list is doubt" {
 }
 
 test "a parent project that is not a workspace proves nothing" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"name\": \"shop\"}")?
         assert report("/code") == admin_protected("no lockfile beside it")
     }
 }
 
 test "a workspace without a lockfile proves nothing" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         std.sys.Fs.remove("/code/shop/yarn.lock")?
         assert report("/code") == "protected /code/shop/node_modules: no lockfile beside it\nprotected /code/shop/packages/admin/node_modules: no lockfile beside it"
@@ -75,7 +75,7 @@ test "a workspace without a lockfile proves nothing" {
 }
 
 test "the search for a workspace never goes above the scanned folder" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         assert report("/code/shop/packages") == "protected /code/shop/packages/admin/node_modules: no lockfile beside it"
     }
@@ -91,7 +91,7 @@ priv layer UnreadableLockfile: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "an unreadable lockfile beside the app is doubt, even inside a workspace" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_shop("{\"workspaces\": [\"packages/*\"]}")?
         provide { UnreadableLockfile, OneByOne } {
             assert report("/code") == admin_protected("couldn't check bun.lock: permission denied")
@@ -108,7 +108,7 @@ priv fn make_pnpm_shop(list: str) needs { std.sys.Fs } fails { std.sys.IoError }
 
 test "pnpm's own workspace file proves the apps it lists" {
     for list in ["packages:\n  - packages/*\n", "# apps\npackages:\n  - 'packages/*' # all\n\n  - \"tools/**\"\n", "packages:\n- packages/admin\nonlyBuiltDependencies:\n  - esbuild\n", "catalog:\n  react: 19\npackages:\n    - 'packages/**'\n    - '!**/test/**'\n", "packages:\r\n  - packages/*\r\n"] {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_pnpm_shop(list)?
             assert report("/code") == BOTH
         }
@@ -126,12 +126,12 @@ test "pnpm's file is not guessed at, and needs pnpm's lockfile" {
         ("onlyBuiltDependencies:\n  - esbuild\n", "no lockfile beside it"), ("", "no lockfile beside it"),
     ]
     for (list, why) in cases {
-        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+        provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
             make_pnpm_shop(list)?
             assert report("/code") == admin_protected(why)
         }
     }
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         make_pnpm_shop("packages:\n  - packages/*\n")?
         std.sys.Fs.rename("/code/shop/pnpm-lock.yaml", "/code/shop/yarn.lock")?
         assert report("/code") == admin_protected("no lockfile beside it")

@@ -34,7 +34,7 @@ test "everything ichor says is lowercase" {
 }
 
 test "reasons found while scanning are lowercase too" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, OneByOne, NothingOpen } {
         add_project("/code/app", 10)?
         std.sys.Fs.make_dir_all("/code/app/node_modules/lib/.git")?
         std.sys.write_text("/code/app/node_modules/lib/.env", "x")?

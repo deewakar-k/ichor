@@ -2,7 +2,7 @@
 namespace ichor.cli
 
 /// What a person sees after `command`, exactly as it reaches the terminal.
-priv fn seen(command: str, typed: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Shelves, ichor.Trash } fails { std.Malformed } {
+priv fn seen(command: str, typed: str) -> str needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, std.tasks.Tasks, ichor.Apps, ichor.Shelves, ichor.Trash } fails { std.Malformed } {
     std.sys.Stdio.Capture.clear_stdout()
     std.sys.Stdio.Capture.clear_stderr()
     std.sys.Stdio.Capture.feed_text(typed)
@@ -11,10 +11,10 @@ priv fn seen(command: str, typed: str) -> str needs { std.sys.Clock, std.sys.Env
 }
 
 test "every page has an empty line above it and a margin on the left" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
-        assert seen("scan", "")? == "\n  4 bytes can be cleaned\n\n  4 bytes  old project packages\n\n  run ichor clean\n"
-        assert seen("clean", "n\n")? == "\n  4 bytes can be cleaned\n\n  4 bytes  old project packages\n\n  move to the trash? [y/N] \n  nothing moved\n"
+        assert seen("scan", "")? == "\n  4 bytes can be cleaned\n\n  old project packages   4 bytes\n\n  run ichor clean\n"
+        assert seen("clean", "n\n")? == "\n  4 bytes can be cleaned\n\n  old project packages   4 bytes\n\n  move to the trash? [y/N] \n  nothing moved\n"
         assert seen("undo", "")? == "\n  nothing has been cleaned yet\n"
         assert seen("--version", "")? == "\n  ichor 0.1.0\n"
         assert seen("scan --deep", "")?.ends_with("  looking further...\r                    \r")
@@ -27,7 +27,7 @@ test "every page has an empty line above it and a margin on the left" {
 }
 
 test "programs get exactly what they got before" {
-    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, ichor.OneByOne, ichor.NothingOpen, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         assert seen("scan --json", "")? == say("scan --json", "")?.1
         std.sys.Stdio.Capture.set_tty(false)

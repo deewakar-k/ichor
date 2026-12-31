@@ -53,7 +53,7 @@ pub struct Receipt {
 const NO_JOURNAL: str = "ichor couldn't write its journal, so it stopped"
 
 /// Moves `batch` to the trash while holding the lock.
-pub fn carry_out(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, std.tasks.Tasks, Shelves, Trash } {
+pub fn carry_out(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves, Trash } {
     // A batch that can't move anything is explained without leaving anything behind.
     let any_ready = false
     for frozen in batch { if frozen.item.left_alone is .None { any_ready = true } }
@@ -72,7 +72,7 @@ pub fn carry_out(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> 
 
 /// Moves `batch` in order, writing the journal before and after each move. A folder that can't be
 /// moved doesn't stop the next one, but a journal that can't be written stops everything.
-priv fn carry_out_alone(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, std.tasks.Tasks, Shelves, Trash } {
+priv fn carry_out_alone(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> Receipt needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves, Trash } {
     let journal = Journal { version: JOURNAL_VERSION, id: new_journal_id(now, home), entries: [] }
     for frozen in batch {
         let id = identity(frozen.target) ?? std.sys.FileId { dev: 0, low: 0 }
@@ -117,7 +117,7 @@ priv fn carry_out_alone(batch: Vec<FrozenItem>, now: std.time.Timestamp, home: s
 priv fn journal_saved(journal: Journal, home: str) -> bool needs { std.sys.Fs } { (try save_journal(journal, home)).is_ok() }
 
 /// Why `frozen` must not be moved after all.
-priv fn reason_to_skip(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Shelves } {
+priv fn reason_to_skip(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs, std.tasks.Tasks, Apps, Shelves } {
     if frozen.item.left_alone is .Some(reason) { return .Some(reason.clone()) }
     if what_changed(frozen, now, home, ours) is .Some(what) { return .Some(what) }
     if identity(frozen.target) is .None { return .Some("it couldn't be found") }
