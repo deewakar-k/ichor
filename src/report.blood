@@ -7,6 +7,7 @@ const SCHEMA_VERSION: u64 = 2
 /// The kinds of storage a `ReportItem` can be.
 const DEPENDENCIES: str = "dependencies"
 const NEXT_OUTPUT: str = "next_output"
+const PACKAGE_CACHE: str = "package_cache"
 
 @derive(std.Json)
 pub struct Report {
@@ -29,10 +30,10 @@ pub struct Report {
 /// One folder that takes up space, and everything ichor knows about it.
 @derive(std.Json)
 pub struct ReportItem {
-    /// `dependencies` or `next_output`.
+    /// `dependencies`, `next_output` or `package_cache`.
     pub kind: str,
     pub path: str,
-    /// What it belongs to: for these kinds, the project's folder.
+    /// What it belongs to: the project's folder, or the name of the tool.
     pub owner: str,
     /// When anything in the owner last changed, in UTC. Null when part of it could not be read,
     /// because then an older date would only be a guess.
@@ -93,20 +94,28 @@ priv fn report_from(root: str, searched: Vec<str>, scan: ProjectScan) -> Report 
             for u in size.unmeasured { issues.push(Finding { path: std.path.relative(root, u.path), reason: u.reason.clone() }) }
         }
     }
-    items.sort_by { a, b => b.bytes.cmp(a.bytes).then(a.path.cmp(b.path)) }
-    let measured: u64 = 0
-    for item in items { measured += item.bytes }
-    std.sort.sort_by_key(mut issues) { issue => issue.path.clone() }
-    Report {
+    let report = Report {
         schema_version: SCHEMA_VERSION,
         root: root.clone(),
         searched: searched.clone(),
-        complete: issues.is_empty(),
-        measured_bytes: measured,
+        complete: true,
+        measured_bytes: 0,
         items,
         protected: [Finding { path: std.path.relative(root, f.path), reason: f.reason.clone() } for f in scan.protected],
         issues,
     }
+    settle_report(mut report)
+    report
+}
+
+/// Works out the totals and the order from what `report` holds. Needed again whenever something is added.
+priv fn settle_report(mut report: Report) {
+    report.items.sort_by { a, b => b.bytes.cmp(a.bytes).then(a.path.cmp(b.path)) }
+    report.measured_bytes = 0
+    for item in report.items { report.measured_bytes += item.bytes }
+    std.sort.sort_by_key(mut report.protected) { f => f.path.clone() }
+    std.sort.sort_by_key(mut report.issues) { issue => issue.path.clone() }
+    report.complete = report.issues.is_empty()
 }
 
 priv fn sizes_in(project: Project) -> Vec<TreeSize> {

@@ -11,7 +11,8 @@ const HELP: str = """
   ichor clean <project>   move one project's dependencies to the trash, once you say yes
   ichor undo              put back the last clean
 
-  scan looks in the usual code folders in your home folder, wherever you are.
+  scan looks at package caches and the usual code folders in your home folder,
+  wherever you are.
   clean uses the folder you're in, or one you name after the project.
   nothing is ever deleted.
 
@@ -102,7 +103,7 @@ priv fn scan(named: Option<str>, json: bool, verbose: bool) -> u8 needs { std.sy
             std.sys.Stdio.eprintln("it isn't clear where your home folder is. name a folder instead: ichor scan <folder>")
             return 1
         }
-        ichor.report_on_usual_folders(home)?
+        ichor.report_on_home(home)?
     }
     let took = (std.sys.Clock.now() - started) / 1_000_000
     std.sys.Stdio.write_out(if json { "${report.to_json_line()}\n" } else if verbose { report.details(style(), std.sys.Clock.wall(), took) } else { report.summary(style(), took) })?

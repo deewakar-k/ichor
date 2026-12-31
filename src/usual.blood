@@ -1,19 +1,22 @@
-/// The scan that needs no folder named: the places people usually keep code, inside their home folder.
+/// The scan that needs no folder named: the places in the home folder where space usually goes.
 namespace ichor
 
 /// Looked for directly inside the home folder, in any mix of capitals. Documents and Desktop are left
 /// out, because macOS interrupts with a permission question the first time a program opens them.
 const USUAL_FOLDERS: [str; 15] = ["code", "coding", "dev", "developer", "development", "git", "github", "programming", "projects", "repos", "sites", "source", "src", "work", "workspace"]
 
-/// Scans the usual code folders in `home` and nothing else there. Each is scanned as if it had been
-/// named, so nothing in `home` itself counts as proof. Paths in the report are relative to `home`.
-pub fn report_on_usual_folders(home: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+/// Why a link to somewhere else isn't counted.
+const FOLLOWS_NO_LINK: str = "a link, so ichor didn't follow it"
+
+/// Scans the usual code folders and the known caches in `home`, and nothing else there. Each code folder is
+/// scanned as if it had been named, so nothing in `home` itself counts as proof. Paths in the report are relative to `home`.
+pub fn report_on_home(home: str) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
     let all = ProjectScan { projects: [], protected: [], unsearched: [], changes: [] }
     let searched: Vec<str> = []
     for entry in real_folder(home)?.entries {
         if !USUAL_FOLDERS.to_vec().contains(std.text.ascii_lower_str(entry.name)) { continue }
         let folder = std.path.join(home, entry.name)
-        if entry.kind == .Symlink { all.protected.push(ProtectedFolder { path: folder.clone(), reason: "a link, so ichor didn't follow it" }) }
+        if entry.kind == .Symlink { all.protected.push(ProtectedFolder { path: folder.clone(), reason: FOLLOWS_NO_LINK }) }
         if entry.kind != .Dir { continue }
         searched.push(entry.name.clone())
         try {
@@ -25,5 +28,8 @@ pub fn report_on_usual_folders(home: str) -> Report needs { std.sys.Fs } fails {
     }
     put_in_order(mut all)
     std.sort.sort_by_key(mut searched) { name => name.clone() }
-    report_from(home, searched, all)
+    let report = report_from(home, searched, all)
+    add_npm_cache(mut report, home)
+    settle_report(mut report)
+    report
 }

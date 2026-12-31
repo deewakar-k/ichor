@@ -47,7 +47,7 @@ searched: /code
     let count: u64 = 0
     for g in groups_in(r) {
         total += g.bytes
-        count += g.count
+        count += g.owners.len()
     }
     assert total == r.measured_bytes && count == r.items.len()
 }

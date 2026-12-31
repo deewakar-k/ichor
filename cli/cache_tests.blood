@@ -1,0 +1,124 @@
+/// Package caches in the scan. Every home folder here is made up and in memory.
+namespace ichor.cli
+
+const CACHE: str = "/Users/me/.npm/_cacache"
+
+/// An npm cache with twelve bytes in it, in `home`.
+priv fn add_npm_cache(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$home/.npm/_cacache/content-v2/sha512/aa")?
+    std.sys.Fs.make_dir_all("$home/.npm/_cacache/index-v5/bb")?
+    std.sys.write_text("$home/.npm/_cacache/content-v2/sha512/aa/package", "0123456789")?
+    std.sys.write_text("$home/.npm/_cacache/index-v5/bb/entry", "xx")?
+}
+
+priv fn scanned() -> ichor.Report needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+    let _ = say("scan --json", "")?
+    std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?
+}
+
+test "npm's cache is listed beside project storage, and nothing else in its folder is" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        // Logs, tools and logins can sit right beside the cache.
+        std.sys.Fs.make_dir_all("/Users/me/.npm/_logs")?
+        std.sys.write_text("/Users/me/.npm/_logs/today.log", "private")?
+        std.sys.write_text("/Users/me/.npmrc", "secret")?
+        assert say("scan", "")? == (0, """
+  12 bytes  package caches        npm
+   4 bytes  project dependencies  2 projects
+
+searched: ~/code
+elsewhere: ichor scan <folder>
+
+16 bytes found - 3 items - <0.1s
+
+""")
+        assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago\n")
+        let item = scanned()?.items[0].clone()
+        assert item.kind == "package_cache" && item.path == ".npm/_cacache" && item.owner == "npm" && item.bytes == 12
+        assert item.evidence == [".npm/_cacache/content-v2", ".npm/_cacache/index-v5"]
+        assert !item.contents_checked && item.contents.files == 2
+    }
+}
+
+test "a named folder never pulls in the home folder's caches" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        add_npm_cache("/Users/me/code")?
+        for folder in ["/Users/me/code", "/Users/me"] { assert !say("scan $folder", "")?.1.contains("package caches") }
+        assert scanned()?.items.len() == 3
+    }
+}
+
+test "a cache folder without npm's own folders inside isn't counted" {
+    for missing in ["content-v2", "index-v5"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+            set_up()?
+            add_npm_cache("/Users/me")?
+            std.sys.Fs.rename("$CACHE/$missing", "$CACHE/holiday photos")?
+            let (status, out) = say("scan", "")?
+            assert status == 0 && !out.contains("package caches")
+            assert out.contains("\nnot counted:\n  ~/.npm/_cacache  it doesn't look like npm's cache\n")
+        }
+    }
+}
+
+test "a cache that is a link, or reached through one, is named and never followed" {
+    for link in [".npm", ".npm/_cacache"] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+            set_up()?
+            add_npm_cache("/outside")?
+            if link != ".npm" { std.sys.Fs.make_dir_all("/Users/me/.npm")? }
+            std.sys.Fs.symlink("/outside/$link", "/Users/me/$link")?
+            let (status, out) = say("scan", "")?
+            assert status == 0 && !out.contains("package caches")
+            assert out.contains("\n  ~/.npm/_cacache  a link, so ichor didn't follow it\n")
+        }
+    }
+}
+
+/// Refuses to look inside one folder of the cache.
+priv layer LockedCache: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir.ends_with("/locked") { fail std.sys.io(.Denied, dir) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+/// Refuses to look at the cache at all.
+priv layer NoCache: std.sys.Fs needs { std.sys.Fs } {
+    fn list(dir: str) -> Vec<std.sys.DirEntry> fails { std.sys.IoError } {
+        if dir == CACHE { fail std.sys.io(.Denied, dir) }
+        std.sys.Fs.list(dir)?
+    }
+    ..
+}
+
+test "a cache that can't be read makes the scan partial" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        std.sys.Fs.make_dir_all("$CACHE/content-v2/locked")?
+        provide { LockedCache } { provide { PretendTrash } {
+            let (status, out) = say("scan", "")?
+            assert status == 3 && out.contains("  12 bytes  package caches        npm  incomplete\n") && out.contains("at least 16 bytes found")
+            assert out.contains("\n  ~/.npm/_cacache/content-v2/locked: permission denied\n")
+        } }
+        provide { NoCache } { provide { PretendTrash } {
+            let (status, out) = say("scan", "")?
+            assert status == 3 && out.contains("at least 4 bytes found") && out.contains("\n  ~/.npm/_cacache: permission denied\n")
+        } }
+    }
+}
+
+test "npm's cache is only looked at: no command can move it" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        for command in ["clean npm", "clean npm /Users/me", "clean .npm /Users/me", "clean .npm/_cacache /Users/me", "clean . $CACHE"] { assert say(command, "move\n")?.0 != 0 }
+        assert std.sys.Fs.exists("$CACHE/content-v2/sha512/aa/package")? && !std.sys.Fs.exists("/Users/me/.Trash")?
+    }
+}

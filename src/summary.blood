@@ -65,7 +65,8 @@ priv fn Report.searched_everything(report: Report) -> bool { report.searched.len
 priv struct Group {
     kind: str,
     bytes: u64,
-    count: u64,
+    /// What the items belong to.
+    owners: Vec<str>,
     complete: bool,
 }
 
@@ -75,9 +76,9 @@ priv fn groups_in(report: Report) -> Vec<Group> {
     for item in report.items {
         let at = groups.len()
         for i in 0..groups.len() { if groups[i].kind == item.kind { at = i } }
-        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0, count: 0, complete: true }) }
+        if at == groups.len() { groups.push(Group { kind: item.kind.clone(), bytes: 0, owners: [], complete: true }) }
         groups[at].bytes += item.bytes
-        groups[at].count += 1
+        groups[at].owners.push(item.owner.clone())
         groups[at].complete = groups[at].complete && item.complete
     }
     groups.sort_by { a, b => b.bytes.cmp(a.bytes).then(a.kind.cmp(b.kind)) }
@@ -88,7 +89,14 @@ priv fn groups_in(report: Report) -> Vec<Group> {
 priv fn kind_name(kind: str) -> str {
     if kind == DEPENDENCIES { return "project dependencies" }
     if kind == NEXT_OUTPUT { return "next.js output" }
+    if kind == PACKAGE_CACHE { return "package caches" }
     std.text.escape_term_hazards(kind)
+}
+
+/// Whose storage it is: tools by name, projects only by how many.
+priv fn note_on(group: Group) -> str {
+    if group.kind != PACKAGE_CACHE { return counted(group.owners.len(), "project") }
+    std.text.escape_term_hazards(std.text.join(group.owners, ", "))
 }
 
 priv fn push_groups(mut out: str, report: Report, s: Style) {
@@ -98,7 +106,7 @@ priv fn push_groups(mut out: str, report: Report, s: Style) {
     for g in groups { widest = std.num.max(widest, human_size(g.bytes).len()) }
     for g in groups {
         let size = human_size(g.bytes)
-        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(kind_name(g.kind), column)}  ${paint(s, .Dim, counted(g.count, "project"))}")
+        out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(kind_name(g.kind), column)}  ${paint(s, .Dim, note_on(g))}")
         if !g.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }
