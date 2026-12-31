@@ -118,7 +118,7 @@ test "help, version and mistakes" {
         for gone in ["ichor show", "ichor plan", "ichor [folder]"] { assert !help.contains(gone) }
         assert help == std.text.ascii_lower_str(help)
         assert say("--version", "")?.1 == "ichor 0.1.0\n"
-        for bad in ["clean", "clean app /Users/me/code extra", "undo now", "scan /Users/me/code --jsno", "clean app --force", "a b", "undo --json"] {
+        for bad in ["clean app /Users/me/code extra", "undo now", "scan /Users/me/code --jsno", "clean app --force", "a b", "undo --json"] {
             let (status, out) = say(bad, "move\n")?
             assert status == 2 && out.contains("try: ichor --help")
         }

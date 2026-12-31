@@ -8,7 +8,7 @@ const NAME_COLUMN_MAX: u64 = 60
 pub fn Report.summary(report: Report, s: Style, took_ms: u64) -> str {
     let out = ""
     if !report.items.is_empty() {
-        push_groups(mut out, report, s)
+        push_groups(mut out, report, s, false)
         out.push("\n")
     }
     push_ending(mut out, report, s, took_ms)
@@ -20,7 +20,7 @@ pub fn Report.details(report: Report, s: Style, now: std.time.Timestamp, took_ms
     let out = ""
     for g in groups_in(report) {
         out.push("${label(kind_name(g.kind), s)} ${paint(s, .Strong, human_size(g.bytes))}\n")
-        push_items(mut out, report, [i.clone() for i in report.items if i.kind == g.kind], s, now)
+        push_items(mut out, report, [i.clone() for i in report.items if i.kind == g.kind], s, now, false)
         out.push("\n")
     }
     push_ending(mut out, report, s, took_ms)
@@ -45,11 +45,15 @@ priv fn push_ending(mut out: str, report: Report, s: Style, took_ms: u64) {
 /// The closing line: how much was found, in how many items, and how long looking took.
 priv fn Report.totals(report: Report, s: Style, took_ms: u64) -> str {
     let dot = paint(s, .Dim, if s.unicode { " · " } else { " - " })
-    let tenths = (took_ms + 50) / 100
-    let took = paint(s, .Dim, if tenths == 0 { "<0.1s" } else { "${tenths / 10}.${tenths % 10}s" })
+    let took = paint(s, .Dim, seconds(took_ms))
     if report.items.is_empty() { return "${if report.complete { "nothing found" } else { "nothing found in what could be read" }}$dot$took" }
     let least = if report.complete { "" } else { paint(s, .Warn, "at least ") }
     "$least${paint(s, .Key, human_size(report.measured_bytes))} found$dot${counted(report.items.len(), "item")}$dot$took"
+}
+
+priv fn seconds(took_ms: u64) -> str {
+    let tenths = (took_ms + 50) / 100
+    if tenths == 0 { "<0.1s" } else { "${tenths / 10}.${tenths % 10}s" }
 }
 
 /// `path` as a person should read it: from the home folder when no folder was named, and safe to print.
@@ -103,7 +107,8 @@ priv fn note_on(group: Group) -> str {
     "$whose, ${if group.left_alone == 1 { "left alone" } else { "all left alone" }}"
 }
 
-priv fn push_groups(mut out: str, report: Report, s: Style) {
+/// One line for each kind. With `costs`, each also says what cleaning it means.
+priv fn push_groups(mut out: str, report: Report, s: Style, costs: bool) {
     let groups = groups_in(report)
     let column = name_column([kind_name(g.kind) for g in groups])
     let widest: u64 = 0
@@ -111,13 +116,15 @@ priv fn push_groups(mut out: str, report: Report, s: Style) {
     for g in groups {
         let size = human_size(g.bytes)
         out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(kind_name(g.kind), column)}  ${paint(s, .Dim, note_on(g))}")
+        if costs && consequence(g.kind) != "" { out.push(paint(s, .Dim, ", ${consequence(g.kind)}")) }
         if !g.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }
         out.push("\n")
     }
 }
 
-/// One line for each of `items`: size, path and how long ago it was used.
-priv fn push_items(mut out: str, report: Report, items: Vec<ReportItem>, s: Style, now: std.time.Timestamp) {
+/// One line for each of `items`: size, path and how long ago it was used. With `costs`, each also says
+/// how to get it back.
+priv fn push_items(mut out: str, report: Report, items: Vec<ReportItem>, s: Style, now: std.time.Timestamp, costs: bool) {
     let column = name_column([report.shown(i.path) for i in items])
     let widest: u64 = 0
     for i in items { widest = std.num.max(widest, human_size(i.bytes).len()) }
@@ -125,6 +132,7 @@ priv fn push_items(mut out: str, report: Report, items: Vec<ReportItem>, s: Styl
         let size = human_size(i.bytes)
         let age = paint(s, if in_use(i.last_changed, now) { .Warn } else { .Dim }, age_of(i.last_changed, now))
         out.push("  ${std.text.repeat(" ", widest - size.len())}${paint(s, .Strong, size)}  ${padded(report.shown(i.path), column)}  $age")
+        if costs { out.push("  ${paint(s, .Dim, way_back(i))}") }
         if i.left_alone is .Some(reason) {
             out.push("  ${paint(s, if i.complete { .Dim } else { .Warn }, reason)}")
         } else if !i.complete { out.push("  ${paint(s, .Warn, "incomplete")}") }

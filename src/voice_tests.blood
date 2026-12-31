@@ -25,6 +25,9 @@ test "everything ichor says is lowercase" {
     pages.push(r.summary(plain(), 0))
 
     pages.push(r.details(plain(), today(), 0))
+    r.items[1].left_alone = .Some("in use")
+    for every_path in [false, true] { pages.push(r.batch_page(plain(), today(), 0, every_path)) }
+    pages.push(empty.batch_page(plain(), today(), 0, false))
 
     let d = checked_project()
     pages.push(plan_at_home(d).body(plain()))
