@@ -5,10 +5,10 @@ const CACHE: str = "/Users/me/.npm/_cacache"
 
 /// An npm cache with twelve bytes in it, in `home`.
 priv fn add_npm_cache(home: str) needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.sys.Fs.make_dir_all("$home/.npm/_cacache/content-v2/sha512/aa")?
-    std.sys.Fs.make_dir_all("$home/.npm/_cacache/index-v5/bb")?
-    std.sys.write_text("$home/.npm/_cacache/content-v2/sha512/aa/package", "0123456789")?
-    std.sys.write_text("$home/.npm/_cacache/index-v5/bb/entry", "xx")?
+    std.sys.Fs.make_dir_all("$home/.npm/_cacache/content-v2/sha512/aa/0f")?
+    std.sys.Fs.make_dir_all("$home/.npm/_cacache/index-v5/bb/1e")?
+    std.sys.write_text("$home/.npm/_cacache/content-v2/sha512/aa/0f/c0ffee", "0123456789")?
+    std.sys.write_text("$home/.npm/_cacache/index-v5/bb/1e/beef", "xx")?
 }
 
 priv fn scanned() -> ichor.Report needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
@@ -36,11 +36,11 @@ see why: ichor scan --verbose
 nothing eligible - <0.1s
 
 """)
-        assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago  only shown for now\n")
+        assert say("scan --verbose", "")?.1.starts_with("package caches: 12 bytes\n  12 bytes  ~/.npm/_cacache  under an hour ago  in use right now\n")
         let item = scanned()?.items[0].clone()
         assert item.kind == "package_cache" && item.path == ".npm/_cacache" && item.owner == "npm" && item.bytes == 12
         assert item.evidence == [".npm/_cacache/content-v2", ".npm/_cacache/index-v5"]
-        assert !item.contents_checked && item.contents.files == 2
+        assert item.contents_checked && item.contents.files == 2 && item.strays.is_empty()
     }
 }
 
@@ -116,11 +116,95 @@ test "a cache that can't be read makes the scan partial" {
     }
 }
 
-test "npm's cache is only looked at: no command can move it" {
-    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Fixed, PretendTrash } {
+/// Everything that belongs beside the cache, plus the files npm keeps in it for itself.
+priv fn add_neighbors() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$CACHE/tmp/a1b2")?
+    std.sys.write_text("$CACHE/_lastverified", "1")?
+    std.sys.write_text("$CACHE/.DS_Store", "")?
+    std.sys.Fs.make_dir_all("/Users/me/.npm/_logs")?
+    std.sys.write_text("/Users/me/.npm/_logs/today.log", "log")?
+    std.sys.write_text("/Users/me/.npmrc", "login")?
+}
+
+test "clean moves npm's cache and nothing beside it, and undo brings it back" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         set_up()?
         add_npm_cache("/Users/me")?
-        for command in ["clean npm", "clean npm /Users/me", "clean .npm /Users/me", "clean .npm/_cacache /Users/me", "clean . $CACHE"] { assert say(command, "move\n")?.0 != 0 }
-        assert std.sys.Fs.exists("$CACHE/content-v2/sha512/aa/package")? && !std.sys.Fs.exists("/Users/me/.Trash")?
+        add_neighbors()?
+        let (status, out) = say("clean --verbose", "y\n")?
+        assert status == 0 && out.starts_with("would go to the trash:\n  13 bytes  ~/.npm/_cacache                   400 days ago  get it back: npm fills it again\n")
+        assert !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("/Users/me/.Trash/.npm/content-v2/sha512/aa/0f/c0ffee")?
+        assert std.sys.Fs.read_text("/Users/me/.npmrc")? == "login" && std.sys.Fs.exists("/Users/me/.npm/_logs/today.log")?
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.read_text("$CACHE/index-v5/bb/1e/beef")? == "xx"
+        assert say("clean", "n\n")?.1.contains("  13 bytes  package caches        npm, downloads again when needed\n")
+    }
+}
+
+test "undo leaves the cache npm has made since alone" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        add_npm_cache("/Users/me")?
+        std.sys.Env.Test.set("HOME", "/Users/me")
+        std.sys.Stdio.Capture.set_tty(true)
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert say("clean", "y\n")?.0 == 0
+        add_npm_cache("/Users/me")?
+        assert say("undo", "")? == (1, "skipped:\n  ~/.npm/_cacache  there is a new one in its place. the old one is still in the trash\n\nnothing put back.\n")
+    }
+}
+
+test "anything in the cache that npm didn't name keeps it where it is" {
+    let cases: Vec<(str, str)> = [
+        ("photos", "folder"), ("notes.txt", "file"), ("content-v2/sha512/wedding.jpg", "file"), ("content-v2/sha512/aa/0f/C0FFEE.txt", "file"),
+        ("content-v2/mine", "folder"), ("index-v5/bb/todo", "file"), ("index-v5/bb/1e/link", "link"), ("content-v", "folder"), ("content-v2x", "folder"),
+        ("index-v5/holiday", "folder"), ("index-v5/bb/1e/abc", "link"), ("index-vabc", "folder"),
+        ("tmp2", "folder"), ("tmp/clone/.env", "file"),
+    ]
+    for (path, kind) in cases {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+            set_up()?
+            add_npm_cache("/Users/me")?
+            std.sys.Fs.make_dir_all(std.path.parent("$CACHE/$path") ?? "")?
+            match kind {
+                "folder" => std.sys.Fs.make_dir_all("$CACHE/$path")?,
+                "file" => std.sys.write_text("$CACHE/$path", "x")?,
+                _ => std.sys.Fs.symlink("/Users/me/code", "$CACHE/$path")?,
+            }
+            let item = [i.clone() for i in scanned()?.items if i.owner == "npm"][0].clone()
+            assert item.left_alone == .Some("1 thing inside may be yours") && item.strays[0].path == ".npm/_cacache/$path"
+            let _ = say("clean", "y\n")?
+            assert std.sys.Fs.exists(CACHE)? && !std.sys.Fs.exists(APP)?
+        }
+    }
+}
+
+test "a cache npm touched in the last ten minutes is in use right now" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        std.sys.Clock.Test.advance(std.time.seconds(599))
+        assert scanned()?.items[0].left_alone == .Some("in use right now")
+        std.sys.Clock.Test.advance(std.time.seconds(1))
+        assert scanned()?.items[0].left_alone is .None
+    }
+}
+
+/// npm adds a package while ichor waits for the answer.
+priv layer BusyNpm: std.sys.Stdio needs { std.sys.Stdio, std.sys.Fs } {
+    fn read_in(mut into: std.bytes.Bytes) -> u64 fails { std.sys.IoError } {
+        let _ = try std.sys.write_text("$CACHE/index-v5/bb/1e/cafe", "x")
+        std.sys.Stdio.read_in(mut into)?
+    }
+    ..
+}
+
+test "npm working while ichor waits takes the cache out of the batch" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        add_npm_cache("/Users/me")?
+        provide { BusyNpm } {
+            let (status, out) = say("clean", "y\n")?
+            assert status == 3 && out.contains("\nskipped:\n  ~/.npm/_cacache  .npm/_cacache/index-v5/bb/1e/cafe is new\n")
+        }
+        assert std.sys.Fs.exists(CACHE)? && !std.sys.Fs.exists(APP)?
     }
 }

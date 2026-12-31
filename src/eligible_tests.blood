@@ -27,7 +27,6 @@ test "each doubt alone is enough to leave something alone" {
     assert judged("/Users/me", { i => i.last_changed = .Some("2031-01-01T00:00:00Z") }) == .Some("in use")
     assert judged("/Users/me", { i => i.last_changed = .None }) == .Some("can't tell if it's in use")
     assert judged("/Users/me", { i => i.kind = "next_output" }) == .Some("only shown for now")
-    assert judged("/Users/me", { i => i.kind = "package_cache" }) == .Some("only shown for now")
     assert judged("/Users/me", { i => i.kind = "something new" }) == .Some("only shown for now")
     assert judged("/Users/me", { i => i.path = ".tool/node_modules" }) == .Some("it's in a hidden folder, which usually belongs to a tool")
     assert judged("/Users/you", { _i => }) == .Some("it's outside your home folder")
@@ -39,4 +38,34 @@ test "what may be yours is said before anything else that could be waited out" {
         i.strays = [Finding { path: "x", reason: "a loose file" }, Finding { path: "y", reason: "a loose file" }]
         i.last_changed = .Some("2026-12-29T12:00:00Z")
     }) == .Some("2 things inside may be yours")
+}
+
+/// Why a judged npm cache at `path` in `home` is left alone.
+priv fn cache_judged(home: str, path: str, owner: str) -> Option<str> {
+    let r = sample()
+    r.root = "/Users/me"
+    let item = sample_item(owner, PACKAGE_CACHE, 5_200_000)
+    item.path = path.clone()
+    item.contents_checked = true
+    r.items = [move item]
+    r.judge(today(), home)
+    r.items[0].left_alone.clone()
+}
+
+test "one hidden folder is allowed, and only that one" {
+    assert cache_judged("/Users/me", ".npm/_cacache", "npm") is .None
+    for path in [".npm", ".npm/_cacache2", ".npm/_cacache/content-v2", ".npm/_logs", "code/.npm/_cacache", ".ssh"] {
+        assert cache_judged("/Users/me", path, "npm") == .Some("it's in a hidden folder, which usually belongs to a tool")
+    }
+    assert cache_judged("/Users/me", "Library/_cacache", "npm") == .Some("your library folder belongs to your apps")
+    assert cache_judged("/Users/you", ".npm/_cacache", "npm") == .Some("it's outside your home folder")
+    assert cache_judged("", ".npm/_cacache", "npm") == .Some("it isn't clear where your home folder is")
+    let r = sample()
+    r.root = "/"
+    r.items = [sample_item("npm", PACKAGE_CACHE, 1)]
+    r.items[0].path = NPM_CACHE
+    r.items[0].contents_checked = true
+    r.judge(today(), "")
+    assert r.items[0].left_alone == .Some("it isn't clear where your home folder is")
+    assert cache_judged("/Users/me", ".npm/_cacache", "another tool") == .Some("only shown for now")
 }

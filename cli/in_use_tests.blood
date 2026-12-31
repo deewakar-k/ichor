@@ -24,11 +24,11 @@ test "the short list says how many are left alone, and JSON says why" {
         add_npm_cache("/Users/me")?
         std.sys.Clock.Test.advance(std.time.seconds(5 * 86400))
         let text = say("scan", "")?.1
-        assert text.starts_with("  12 bytes  package caches        npm, left alone\n   4 bytes  project dependencies  2 projects, all left alone\n")
-        for i in scanned()?.items { assert i.left_alone == (.Some(if i.kind == "package_cache" { "only shown for now" } else { "in use" })) }
+        assert text.starts_with("  12 bytes  package caches        npm\n   4 bytes  project dependencies  2 projects, all left alone\n")
+        for i in scanned()?.items { assert i.left_alone == (if i.kind == "package_cache" { .None } else { .Some("in use") }) }
         std.sys.Clock.Test.advance(std.time.seconds(40 * 86400))
         assert say("scan", "")?.1.contains("project dependencies  2 projects\n")
-        for i in scanned()?.items { assert (i.left_alone is .None) == (i.kind == "dependencies") }
+        for i in scanned()?.items { assert i.left_alone is .None }
     }
 }
 

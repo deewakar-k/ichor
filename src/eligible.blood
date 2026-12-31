@@ -4,6 +4,9 @@ namespace ichor
 /// A project that changed more recently than this is in use.
 const IN_USE_DAYS: i64 = 30
 
+/// A cache that changed more recently than this may belong to a tool that is still running.
+const WORKING_MINUTES: i64 = 10
+
 /// Marks everything in `report` that clean must leave alone, with the reason. `home` is the real
 /// location of the person's home folder.
 pub fn Report.judge(mut report: Report, now: std.time.Timestamp, home: str) {
@@ -19,14 +22,17 @@ priv fn reason_to_leave_alone(item: ReportItem, target: str, now: std.time.Times
     if !item.complete { return .Some("couldn't be fully read") }
     if !item.strays.is_empty() { return .Some("${counted(item.strays.len(), "thing")} inside may be yours") }
     if item.contents.others > 0 { return .Some("holds something that isn't a file, a folder or a link") }
-    // A package cache changes on every install, so its age says nothing.
-    if item.kind != PACKAGE_CACHE {
-        if date_in(item.last_changed) is .None { return .Some("can't tell if it's in use") }
-        if in_use(item.last_changed, now) { return .Some("in use") }
-    }
+    let .Some(changed) = date_in(item.last_changed) else { return .Some("can't tell if it's in use") }
+    // A package cache changes on every install, so only a change just now says something.
+    if item.kind == PACKAGE_CACHE {
+        if now.ns - changed.ns < WORKING_MINUTES * 60 * 1_000_000_000 { return .Some("in use right now") }
+    } else if in_use(item.last_changed, now) { return .Some("in use") }
     // Every kind starts out here. It leaves this rule once its own checks for a person's files exist.
-    if item.kind != DEPENDENCIES { return .Some("only shown for now") }
+    let known = item.kind == DEPENDENCIES || (item.kind == PACKAGE_CACHE && item.owner == "npm")
+    if !known { return .Some("only shown for now") }
     if !item.contents_checked { return .Some("couldn't be checked for files of your own") }
+    // The one hidden folder ichor may touch, by its exact place.
+    if item.kind == PACKAGE_CACHE && home.len() > 1 && home.starts_with("/") && target == "$home/$NPM_CACHE" { return .None }
     risky_place(target, home)
 }
 

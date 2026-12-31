@@ -35,9 +35,14 @@ pub fn Report.batch_page(report: Report, s: Style, now: std.time.Timestamp, took
 pub fn Report.question(report: Report) -> str { "move ${counted(only(report, false).items.len(), "item")} to the trash? [y/N] " }
 
 /// What cleaning this kind of storage costs.
-priv fn consequence(kind: str) -> str { if kind == DEPENDENCIES { "reinstall before next use" } else { "" } }
+priv fn consequence(kind: str) -> str {
+    if kind == DEPENDENCIES { return "reinstall before next use" }
+    if kind == PACKAGE_CACHE { return "downloads again when needed" }
+    ""
+}
 
 /// How to get `item` back, for the end of its line.
 priv fn way_back(item: ReportItem) -> str {
+    if item.kind == PACKAGE_CACHE { return "get it back: ${std.text.escape_term_hazards(item.owner)} fills it again" }
     "get it back: ${if item.restore_command == "" { "unclear" } else { item.restore_command }}"
 }

@@ -1,10 +1,18 @@
-/// Measures the caches that package tools keep in the home folder. Read-only: nothing here can plan
-/// or move anything.
+/// Measures the caches that package tools keep in the home folder, and looks for anything in them that
+/// the tool didn't put there. Read-only.
 namespace ichor
 
 /// npm's cache, unless its settings say otherwise. Logins and settings can sit right beside it, so
 /// only this exact folder is ever looked at.
 const NPM_CACHE: str = ".npm/_cacache"
+
+/// A report on nothing but the known caches in `home`.
+priv fn report_on_caches(home: str) -> Report needs { std.sys.Fs } {
+    let report = report_from(home, ["."], ProjectScan { projects: [], protected: [], unsearched: [], changes: [] })
+    add_npm_cache(mut report, home)
+    settle_report(mut report)
+    report
+}
 
 /// Adds npm's cache in `home`, its real location, to `report`. Adds nothing when there isn't one.
 priv fn add_npm_cache(mut report: Report, home: str) needs { std.sys.Fs } {
@@ -23,6 +31,7 @@ priv fn add_npm_cache(mut report: Report, home: str) needs { std.sys.Fs } {
         let size = tree_size(place)?
         for u in size.unmeasured { report.issues.push(Finding { path: std.path.relative(home, u.path), reason: u.reason.clone() }) }
         let complete = size.unmeasured.is_empty()
+        let strays = npm_strays(place, size.marked)?
         report.items.push(ReportItem {
             kind: PACKAGE_CACHE,
             path: NPM_CACHE,
@@ -35,9 +44,9 @@ priv fn add_npm_cache(mut report: Report, home: str) needs { std.sys.Fs } {
             // npm fills it again by itself, so there is no command to run.
             restore_command: "",
             restore_folder: "",
-            strays: [],
-            // ichor only measures caches so far.
-            contents_checked: false,
+            strays: [Finding { path: std.path.relative(home, x.path), reason: x.reason.clone() } for x in strays],
+            // Every name was checked, but only where it could be read.
+            contents_checked: complete,
         })
     } catch {
         std.sys.IoError { kind, .. } => {
@@ -54,10 +63,66 @@ priv fn npm_evidence(cache: str) -> Vec<str> needs { std.sys.Fs } fails { std.sy
     let index: Vec<str> = []
     for entry in real_folder(cache)?.entries {
         if entry.kind != .Dir { continue }
-        if entry.name.starts_with("content-v") { packages.push("$NPM_CACHE/${entry.name}") }
-        if entry.name.starts_with("index-v") { index.push("$NPM_CACHE/${entry.name}") }
+        if is_versioned(entry.name, "content-v") { packages.push("$NPM_CACHE/${entry.name}") }
+        if is_versioned(entry.name, "index-v") { index.push("$NPM_CACHE/${entry.name}") }
     }
     if packages.is_empty() || index.is_empty() { return [] }
     for path in index { packages.push(path.clone()) }
     packages
+}
+
+/// Whether `name` is `start` followed by a number.
+priv fn is_versioned(name: str, start: str) -> bool {
+    name.starts_with(start) && name.len() > start.len() && is_number(name[start.len()..name.len()], false)
+}
+
+/// Whether every character of `name` is a digit, or with `letters` also one of a to f.
+priv fn is_number(name: str, letters: bool) -> bool {
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !(c >= '0' && c <= '9') && !(letters && c >= 'a' && c <= 'f') { return false }
+    }
+    true
+}
+
+/// The kinds of checksum npm sorts its packages by.
+const CHECKSUMS: [str; 5] = ["md5", "sha1", "sha256", "sha384", "sha512"]
+
+/// Everything in npm's cache at `cache` that npm didn't name. npm names every package and index file
+/// after its checksum, so those names hold nothing but 0 to 9 and a to f. `marked` are the suspicious
+/// names already seen while measuring it.
+priv fn npm_strays(cache: str, marked: Vec<str>) -> Vec<Stray> needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    let strays = [Stray { path: path.clone(), reason: if path.ends_with("/.git") { "a git repository" } else { "may hold secrets" } } for path in marked]
+    let pending: Vec<str> = []
+    for entry in real_folder(cache)?.entries {
+        let path = std.path.join(cache, entry.name)
+        if entry.kind == .Dir && is_versioned(entry.name, "index-v") {
+            pending.push(move path)
+        } else if entry.kind == .Dir && is_versioned(entry.name, "content-v") {
+            for inner in real_folder(path)?.entries {
+                let shelf = std.path.join(path, inner.name)
+                if inner.kind == .Dir && CHECKSUMS.to_vec().contains(inner.name) { pending.push(move shelf) } else { add_unnamed(shelf, inner, mut strays) }
+            }
+        } else if !(entry.kind == .Dir && entry.name == "tmp") && !(entry.kind == .File && entry.name == "_lastverified") {
+            // `tmp` is where npm unpacks things it is still working on, under names of any kind.
+            add_unnamed(path, entry, mut strays)
+        }
+    }
+    loop {
+        let folder = pending.pop() ?? break
+        // A folder that can't be read was already recorded while measuring, which stops the clean.
+        let inside = (try real_folder(folder)).ok() ?? continue
+        for entry in inside.entries {
+            let path = std.path.join(folder, entry.name)
+            let named = is_number(entry.name, true)
+            if named && entry.kind == .Dir { pending.push(move path) } else if !named || entry.kind != .File { add_unnamed(path, entry, mut strays) }
+        }
+    }
+    std.sort.sort_by_key(mut strays) { x => x.path.clone() }
+    strays
+}
+
+/// Adds the entry at `path`, unless it is Finder's own or was marked before.
+priv fn add_unnamed(path: str, entry: std.sys.DirEntry, mut strays: Vec<Stray>) {
+    if entry.name != ".DS_Store" && !is_marked(entry.name) { strays.push(Stray { path: path.clone(), reason: "not named by npm" }) }
 }
