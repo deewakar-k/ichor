@@ -1,0 +1,142 @@
+/// Plans an agent can save, show to a person, and have carried out once. A plan is only a record of what
+/// was found: carrying it out starts by looking at everything again.
+namespace ichor
+
+const PLAN_VERSION: u64 = 1
+/// How long a plan may be used after it was made.
+const PLAN_MINUTES: i64 = 15
+
+@derive(std.Json)
+pub struct SavedPlan {
+    pub schema_version: u64,
+    /// Names the plan for `ichor clean --plan`. Empty when there was nothing to plan. Knowing it doesn't
+    /// mean a person agreed.
+    pub id: str,
+    /// The home folder. Every other path is relative to it.
+    pub root: str,
+    pub deep: bool,
+    pub only: Vec<str>,
+    pub excluded: Vec<str>,
+    pub expires: str,
+    /// False when part of the scan could not be read, so there may be more than this.
+    pub complete: bool,
+    pub bytes: u64,
+    pub items: Vec<PlannedItem>,
+    /// What was found and is not part of the plan, with the reason in `left_alone`.
+    pub left_alone: Vec<ReportItem>,
+    pub issues: Vec<Finding>,
+}
+
+/// One folder that would go to the trash.
+@derive(std.Json)
+pub struct PlannedItem {
+    pub item: ReportItem,
+    /// What cleaning it means for the person.
+    pub consequence: str,
+    /// A checksum over every name, size, date and serial number inside, to notice any change.
+    pub fingerprint: str,
+}
+
+/// Why a saved plan can't be carried out.
+pub struct PlanRefused { pub reason: str }
+
+const AGAIN: str = "make a new one: ichor plan"
+
+pub fn SavedPlan.to_json_line(plan: SavedPlan) -> str { harmless_json(std.json.encode(plan)) }
+pub fn Receipt.to_json_line(receipt: Receipt) -> str { harmless_json(std.json.encode(receipt)) }
+
+priv fn plan_folder(home: str) -> str { "${ichor_folder(home)}/plans" }
+
+/// Saves `batch`, frozen from the judged `report`, as a plan only the person can read.
+pub fn save_plan(report: Report, batch: Vec<FrozenItem>, now: std.time.Timestamp, home: str) -> SavedPlan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let plan = SavedPlan {
+        schema_version: PLAN_VERSION,
+        id: "",
+        root: report.root.clone(),
+        deep: report.deep,
+        only: report.only.clone(),
+        excluded: report.excluded.clone(),
+        expires: std.time.format_rfc3339(std.time.Timestamp { ns: now.ns + PLAN_MINUTES * 60 * 1_000_000_000 }),
+        complete: report.complete,
+        bytes: only(report, false).measured_bytes,
+        items: [PlannedItem { item: f.item.clone(), consequence: consequence(f.item.kind), fingerprint: fingerprint(f.seen) } for f in batch],
+        left_alone: only(report, true).items,
+        issues: [Finding { path: i.path.clone(), reason: i.reason.clone() } for i in report.issues],
+    }
+    if batch.is_empty() { return plan }
+    let folder = plan_folder(home)
+    make_private_folder(ichor_folder(home))?
+    make_private_folder(folder)?
+    let id = std.num.max(now.ns, 1).to_u64()
+    for entry in entries_in(folder) {
+        let .Some(made) = plan_number(entry.name) else { continue }
+        // Records of plans from days ago are of no use to anyone.
+        if made.to_i64() < now.ns - 24 * HOUR_NS { let _ = (try std.sys.Fs.remove("$folder/${entry.name}")).is_ok() } else { id = std.num.max(id, made + 1) }
+    }
+    plan.id = "$id"
+    std.sys.Fs.write("$folder/$id.json", std.bytes.of_str(std.json.encode(plan)))?
+    plan
+}
+
+/// The number in the name of a plan's file, whether it was used or not.
+priv fn plan_number(name: str) -> Option<u64> {
+    if !name.ends_with(".json") && !name.ends_with(".used") { return .None }
+    let number = name[0..name.len() - 5]
+    if number == "" || !is_number(number, false) { return .None }
+    let parsed = std.num.parse_u64(number) ?? return .None
+    if parsed < std.i64.MAX.to_u64() { .Some(parsed) } else { .None }
+}
+
+/// Takes the plan called `id`, so that nobody can use it again, and freezes what it names. Everything is
+/// found and judged anew. What isn't exactly as it was comes back marked, and is then never moved.
+pub fn take_plan(id: str, now: std.time.Timestamp, home: str) -> Vec<FrozenItem> needs { std.sys.Fs } fails { PlanRefused } {
+    let folder = plan_folder(home)
+    if plan_number("$id.json") is .None { fail PlanRefused { reason: "there is no such plan. $AGAIN" } }
+    if std.sys.Fs.exists("$folder/$id.used") ?? false { fail PlanRefused { reason: "this plan was already used. $AGAIN" } }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$folder/$id.json", INDEX_MAX_BYTES) catch {
+        std.sys.IoError { .. } => fail PlanRefused { reason: "there is no such plan. $AGAIN" },
+    }
+    let unreadable = PlanRefused { reason: "this plan can't be read by this ichor. $AGAIN" }
+    let plan = (try std.json.decode<SavedPlan>(bytes.to_str() ?? "")).ok() ?? fail unreadable
+    if plan.schema_version != PLAN_VERSION { fail unreadable }
+    if plan.root != home { fail PlanRefused { reason: "this plan is for another home folder" } }
+    let made = plan_number("$id.json") ?? 0
+    // The file's name says when it was made, and a clock that was set back doesn't make it younger.
+    let age = now.ns - made.to_i64()
+    if age < 0 || age > PLAN_MINUTES * 60 * 1_000_000_000 { fail PlanRefused { reason: "this plan is too old. $AGAIN" } }
+    // Whoever renames the file has the plan. A second one finds nothing to rename.
+    std.sys.Fs.rename("$folder/$id.json", "$folder/$id.used") catch { std.sys.IoError { .. } => fail PlanRefused { reason: "this plan was already used. $AGAIN" } }
+    [look_up(planned, plan.root, now, home) for planned in plan.items]
+}
+
+/// What `planned` names, as it is now.
+priv fn look_up(planned: PlannedItem, root: str, now: std.time.Timestamp, home: str) -> FrozenItem needs { std.sys.Fs } {
+    let old = planned.item
+    let target = std.path.normalize(std.path.join(root, old.path))
+    let within = std.path.join(root, old.path.split("/")[0])
+    let found = (try look_again(old, root, within, [])).ok()
+    let marked = FrozenItem { item: old.clone(), root: root.clone(), within, target, seen: [] }
+    marked.item.left_alone = .Some("ichor can't tell what it is any more")
+    let .Some(report) = found else { return marked }
+    report.judge(now, home)
+    for item in report.items {
+        if item.path != old.path || item.kind != old.kind { continue }
+        marked.item = item.clone()
+        if item.left_alone is .Some(_) { return marked }
+        marked.item.left_alone = .Some("changed since the plan was made")
+        let frozen = freeze_item(report, item) ?? return marked
+        if fingerprint(frozen.seen) != planned.fingerprint { return marked }
+        frozen.within = marked.within.clone()
+        return frozen
+    }
+    marked
+}
+
+/// A checksum over everything in `seen`.
+priv fn fingerprint(seen: Vec<Seen>) -> str {
+    let text = ""
+    for s in seen { text.push("${s.path}\u{0}${s.kind} ${s.dev} ${s.inode} ${s.len} ${s.modified} ${s.changed}\n") }
+    let hex = ""
+    for byte in std.crypto.sha256(text) { std.text.push_hex_u64(mut hex, byte.to_u64(), 2) }
+    hex
+}

@@ -1,0 +1,156 @@
+/// Saved plans, for agents: `ichor plan` writes down one exact batch, and `ichor clean --plan` carries out
+/// that batch once, or refuses.
+namespace ichor.cli
+
+const PLANS: str = "/Users/me/Library/Application Support/ichor/plans"
+
+/// 147 days after everything in the sample home was made.
+priv fn add_planned_home() needs { std.sys.Clock.TestControl, std.sys.Env.TestControl, std.sys.Fs, std.sys.Stdio.CaptureControl } fails { std.sys.IoError } {
+    add_mixed_home()?
+    // Nobody is at the keyboard when an agent runs this.
+    std.sys.Stdio.Capture.set_tty(false)
+}
+
+priv fn new_plan(flags: str) -> ichor.SavedPlan needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Stdio.CaptureControl, ichor.Trash } fails { std.Malformed, std.json.Bad } {
+    let _ = say("plan --json $flags", "")?
+    std.json.decode<ichor.SavedPlan>(std.sys.Stdio.Capture.stdout_text()?)?
+}
+
+test "a plan is saved without moving anything, and then carried out once, without a question" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_planned_home()?
+        let before = everything()?
+        let plan = new_plan("")?
+        assert plan.schema_version == 1 && plan.complete && plan.bytes == 16 && plan.items.len() == 3 && plan.root == "/Users/me" && !plan.deep
+        assert plan.items[0].item.path == ".npm/_cacache" && plan.items[0].consequence == "downloads again when needed" && plan.items[1].consequence == "reinstall before next use"
+        assert plan.left_alone.len() == 1 && plan.left_alone[0].left_alone == .Some("1 thing inside may be yours")
+        assert plan.expires == "1970-05-28T00:15:00Z"
+        // Only ichor's own record is new.
+        assert everything()?.replace("\n/Users/me/Library\n", "\n").split("\n").len() - before.split("\n").len() == 4
+        assert std.sys.Fs.exists(APP)? && std.sys.Fs.exists("$PLANS/${plan.id}.json")?
+        let (status, out) = say("clean --plan ${plan.id}", "")?
+        assert status == 0 && out == "16 bytes moved to the trash\n\nempty the trash to free the space. to undo: ichor undo\n"
+        assert !std.sys.Fs.exists(APP)? && !std.sys.Fs.exists(CACHE)? && std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")?
+        assert say("clean --plan ${plan.id}", "")? == (1, "this plan was already used. make a new one: ichor plan\n")
+        std.sys.Stdio.Capture.set_tty(true)
+        assert say("undo", "")?.0 == 0 && std.sys.Fs.exists(APP)?
+        assert say("clean --plan ${plan.id}", "")?.0 == 1 && std.sys.Fs.exists(APP)?
+    }
+}
+
+test "people get the same short page, and the next step" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_planned_home()?
+        let (status, out) = say("plan --only npm", "")?
+        assert status == 0 && out.starts_with("12 bytes can be cleaned\n\n  12 bytes  package caches\n\ngood once, for 15 minutes: ichor clean --plan ")
+        assert say("plan --only uv", "")? == (0, "nothing found\n\nlook further: ichor scan --deep\n") && new_plan("--only uv")?.id == ""
+        assert !say("--help", "")?.1.contains("ichor plan")
+    }
+}
+
+test "a plan is refused when it is old, unknown, damaged, from another version or for somebody else" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_planned_home()?
+        let plan = new_plan("")?
+        let file = "$PLANS/${plan.id}.json"
+        let good = std.sys.Fs.read_text(file)?
+        let unknown = "there is no such plan. make a new one: ichor plan\n"
+        for id in ["1", "../../journal/1", "${plan.id}.json", "0x10", "/etc", "../plans/${plan.id}", "./${plan.id}"] { assert say("clean --plan $id", "y\n")? == (1, unknown.clone()) }
+        for bad in ["clean --plan", "clean --plan --json", "clean --plan ${plan.id} --deep", "clean --plan ${plan.id} --only npm", "clean --plan ${plan.id} --exclude npm", "clean --plan ${plan.id} --verbose", "scan --plan ${plan.id}", "undo --plan ${plan.id}", "plan /Users/me", "plan --verbose"] { assert say(bad, "y\n")?.0 == 2 }
+        for (from, to) in [("\"schema_version\":1", "\"schema_version\":2"), ("\"schema_version\":1", "")] {
+            std.sys.write_text(file, good.replace(from, to))?
+            assert say("clean --plan ${plan.id}", "")? == (1, "this plan can't be read by this ichor. make a new one: ichor plan\n")
+        }
+        std.sys.write_text(file, good.replace("\"root\":\"/Users/me\"", "\"root\":\"/Users/you\""))?
+        assert say("clean --plan ${plan.id}", "")? == (1, "this plan is for another home folder\n")
+        std.sys.write_text(file, good)?
+        std.sys.Clock.Test.advance(std.time.seconds(901))
+        assert say("clean --plan ${plan.id}", "")? == (1, "this plan is too old. make a new one: ichor plan\n")
+        assert std.sys.Fs.exists(APP)? && std.sys.Fs.exists(CACHE)?
+    }
+}
+
+test "what changed since the plan was made is skipped, and nothing is ever added" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_planned_home()?
+        let plan = new_plan("")?
+        std.sys.write_text("$APP/react/new.js", "x")?
+        std.sys.Fs.remove("/Users/me/code/clients/chat/package-lock.json")?
+        add_app("/Users/me/code/late")?
+        let (status, out) = say("clean --plan ${plan.id} --json", "")?
+        let r = std.json.decode<ichor.Receipt>(out)?
+        assert status == 3 && !r.complete && r.moved_bytes == 12 && r.lines.len() == 3
+        assert r.lines[1].outcome is .Skipped { reason: first } && first == "changed since the plan was made"
+        assert r.lines[2].outcome is .Skipped { reason: second } && second == "ichor can't tell what it is any more"
+        assert std.sys.Fs.exists("$APP/react/new.js")? && std.sys.Fs.exists(CHAT)? && std.sys.Fs.exists("/Users/me/code/late/node_modules")?
+    }
+}
+
+test "editing the saved file can't make ichor take something else" {
+    let swaps: Vec<(str, str)> = [
+        ("code/app/node_modules", "code/album/node_modules"), ("code/app/node_modules", "code/app"), ("code/app/node_modules", "../me/code/album/node_modules"),
+        ("\"path\":\".npm/_cacache\"", "\"path\":\".npm\""), ("\"path\":\".npm/_cacache\"", "\"path\":\"code\""),
+    ]
+    for (from, to) in swaps {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+            add_planned_home()?
+            let plan = new_plan("")?
+            let file = "$PLANS/${plan.id}.json"
+            let good = std.sys.Fs.read_text(file)?
+            assert good.contains(from)
+            std.sys.write_text(file, good.replace(from, to))?
+            assert say("clean --plan ${plan.id}", "")?.0 == 3
+            assert std.sys.Fs.exists("/Users/me/code/album/node_modules/wedding.jpg")? && std.sys.Fs.exists("/Users/me/code/app/package.json")? && std.sys.Fs.exists("/Users/me/.npm")?
+        }
+    }
+}
+
+test "a used plan stays used even if nothing could be moved, and old plans are tidied away" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        provide { RefusingTrash } {
+            add_planned_home()?
+            let plan = new_plan("")?
+            assert say("clean --plan ${plan.id}", "")?.0 == 1
+            assert say("clean --plan ${plan.id}", "")? == (1, "this plan was already used. make a new one: ichor plan\n")
+            std.sys.write_text("$PLANS/notes.txt", "not a plan")?
+            std.sys.write_text("$PLANS/12345678.text", "not a plan")?
+            std.sys.Clock.Test.advance(std.time.seconds(2 * 86400))
+            let next = new_plan("")?
+            assert !std.sys.Fs.exists("$PLANS/${plan.id}.used")? && std.sys.Fs.exists("$PLANS/${next.id}.json")? && std.sys.Fs.exists("$PLANS/notes.txt")? && std.sys.Fs.exists("$PLANS/12345678.text")?
+        }
+    }
+}
+
+test "a plan from an incomplete scan says so" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test } {
+        add_planned_home()?
+        std.sys.Fs.make_dir_all("/Users/me/code/locked")?
+        provide { Locked } { provide { PretendTrash } {
+            assert say("plan --json", "")?.0 == 3
+            let plan = std.json.decode<ichor.SavedPlan>(std.sys.Stdio.Capture.stdout_text()?)?
+            assert !plan.complete && plan.issues[0].path == "code/locked" && plan.items.len() == 3
+        } }
+    }
+}
+
+test "a changed date inside, or work on the project, is enough to skip it" {
+    let day = std.time.Timestamp { ns: 146 * 86_400_000_000_000 }
+    for (path, why) in [("$APP/react/package.json", "changed since the plan was made"), ("/Users/me/code/app/package.json", "in use")] {
+        provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+            add_planned_home()?
+            let plan = new_plan("")?
+            std.sys.Fs.set_times(path, .Omit, .At { value: if why == "in use" { day } else { std.time.Timestamp { ns: 1 } } })?
+            let r = std.json.decode<ichor.Receipt>(say("clean --plan ${plan.id} --json", "")?.1)?
+            assert r.lines[1].outcome is .Skipped { reason } && reason == why && r.moved_bytes == 14
+        }
+    }
+}
+
+test "a clock that was set back doesn't make a plan younger" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, std.sys.Clock.Test, PretendTrash } {
+        add_planned_home()?
+        let plan = new_plan("")?
+        std.sys.Clock.Test.reset()
+        assert say("clean --plan ${plan.id}", "")? == (1, "this plan is too old. make a new one: ichor plan\n") && std.sys.Fs.exists(APP)?
+    }
+}

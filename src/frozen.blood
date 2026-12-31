@@ -87,10 +87,7 @@ priv fn what_changed(frozen: FrozenItem, now: std.time.Timestamp, home: str, our
 priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Vec<Touched>) -> Option<str> needs { std.sys.Fs } {
     try {
         if std.sys.Fs.resolve(frozen.target)? != frozen.target { return .Some("the folder it was in is somewhere else now") }
-        let report = if frozen.item.kind == PACKAGE_CACHE { report_on_cache(frozen.root, frozen.item.path, frozen.item.owner) } else {
-            let project = std.path.normalize(std.path.join(frozen.root, frozen.item.owner))
-            report_from(frozen.root, ["."], scan_from(frozen.within, project, ours)?)
-        }
+        let report = look_again(frozen.item, frozen.root, frozen.within, ours)?
         report.judge(now, home)
         for item in report.items { if item.path == frozen.item.path && item.kind == frozen.item.kind { return item.left_alone.clone() } }
         .Some("ichor can't tell what it is any more")
@@ -98,6 +95,12 @@ priv fn recheck(frozen: FrozenItem, now: std.time.Timestamp, home: str, ours: Ve
         std.sys.IoError { kind, .. } => .Some("its project can't be read: ${in_words(kind)}"),
         NotDirectory { .. } => .Some("its project isn't a folder any more"),
     }
+}
+
+/// A fresh report on nothing but `item`'s own cache or project.
+priv fn look_again(item: ReportItem, root: str, within: str, ours: Vec<Touched>) -> Report needs { std.sys.Fs } fails { std.sys.IoError, NotDirectory } {
+    if item.kind == PACKAGE_CACHE { return report_on_cache(root, item.path, item.owner) }
+    report_from(root, ["."], scan_from(within, std.path.normalize(std.path.join(root, item.owner)), ours)?)
 }
 
 /// Everything at and below `target`, in path order, or `None` when any of it couldn't be read.

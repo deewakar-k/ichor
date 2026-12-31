@@ -25,6 +25,8 @@ enum Request {
     /// Without a folder, the usual code folders.
     Scan { folder: Option<str> },
     Clean,
+    /// Saves what a clean would take, for `clean --plan`. For agents, so the help leaves it out.
+    Plan,
     Undo,
     Help,
     Version,
@@ -38,6 +40,8 @@ priv struct Options {
     deep: bool = false,
     only: Vec<str>,
     excluded: Vec<str>,
+    /// The saved plan to carry out.
+    plan: Option<str> = .None,
 }
 
 /// Splits `args` into flags and the other words. `None` when a filter has no name after it.
@@ -55,6 +59,11 @@ priv fn sort_out(args: Vec<str>) -> Option<(Options, Vec<str>)> {
                 for name in args[i + 1].split(",") { if args[i] == "--only" { options.only.push(name.clone()) } else { options.excluded.push(name.clone()) } }
                 i += 1
             },
+            "--plan" => {
+                if i + 1 == args.len() || args[i + 1].starts_with("-") { return .None }
+                options.plan = .Some(args[i + 1].clone())
+                i += 1
+            },
             _ => words.push(args[i].clone()),
         }
         i += 1
@@ -66,10 +75,14 @@ priv fn sort_out(args: Vec<str>) -> Option<(Options, Vec<str>)> {
 priv fn fits(options: Options, request: Request) -> bool {
     let scans = request is .Scan { .. }
     let cleans = request is .Clean
+    let plans = request is .Plan
     let filtered = !options.only.is_empty() || !options.excluded.is_empty()
-    if options.json && !scans { return false }
-    if (options.verbose || filtered) && !scans && !cleans { return false }
-    !options.deep || cleans || request is .Scan { folder: .None }
+    // A saved plan already says exactly what to do, so nothing may be added to it.
+    if options.plan is .Some(_) { return cleans && !options.deep && !options.verbose && !filtered }
+    if options.json && !scans && !plans { return false }
+    if options.verbose && !scans && !cleans { return false }
+    if filtered && !scans && !cleans && !plans { return false }
+    !options.deep || cleans || plans || request is .Scan { folder: .None }
 }
 
 const NOT_UNDERSTOOD: str = "that isn't something ichor understands. try: ichor --help"
@@ -99,7 +112,8 @@ pub fn run(args: Vec<str>) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs,
     try {
         match request {
             .Scan { folder } => scan(folder, options)?,
-            .Clean => clean(options)?,
+            .Clean => if options.plan is .Some(id) { clean_planned(id, options)? } else { clean(options)? },
+            .Plan => plan(options)?,
             .Undo => undo()?,
             .Help => {
                 std.sys.Stdio.write_out(HELP)?
@@ -132,6 +146,7 @@ priv fn parse(words: Vec<str>) -> Request {
     }
     if words[0] == "undo" { return if words.len() == 1 { .Undo } else { .Wrong } }
     if words[0] == "clean" && words.len() == 1 { return .Clean }
+    if words[0] == "plan" && words.len() == 1 { return .Plan }
     .Wrong
 }
 
@@ -219,6 +234,44 @@ priv fn clean(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sy
     }
     let receipt = ichor.carry_out(batch, std.sys.Clock.wall(), home)
     std.sys.Stdio.write_out("\n${ichor.receipt_page(receipt, style(), home)}")?
+    status_of(receipt)
+}
+
+/// Saves the batch a clean would take, so that a person can look at it before it is carried out.
+priv fn plan(options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, ichor.NotDirectory } {
+    let home = ichor.home_folder()
+    if home == "" || home == "/" {
+        std.sys.Stdio.eprintln("it isn't clear where your home folder is")
+        return 1
+    }
+    let report = look_at_home(home, ichor.Reach { deep: options.deep, everything: false })?
+    report.narrow(options.only, options.excluded)
+    report.judge(std.sys.Clock.wall(), home)
+    let batch = report.freeze()
+    let saved = ichor.save_plan(report, batch, std.sys.Clock.wall(), home) catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("the plan couldn't be saved")
+            return 1
+        },
+    }
+    if options.json { std.sys.Stdio.write_out("${saved.to_json_line()}\n")? } else {
+        std.sys.Stdio.write_out(report.summary(style()))?
+        if saved.id != "" { std.sys.Stdio.write_out("\ngood once, for 15 minutes: ichor clean --plan ${saved.id}\n")? }
+    }
+    if tell_missed(report, options.json) { 3 } else { 0 }
+}
+
+/// Carries out the saved plan called `id`. Asks nothing, because the person already saw this very batch.
+priv fn clean_planned(id: str, options: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ichor.Trash } fails { std.sys.IoError } {
+    let home = ichor.home_folder()
+    let batch = ichor.take_plan(id, std.sys.Clock.wall(), home) catch {
+        ichor.PlanRefused { reason } => {
+            std.sys.Stdio.eprintln(reason)
+            return 1
+        },
+    }
+    let receipt = ichor.carry_out(batch, std.sys.Clock.wall(), home)
+    std.sys.Stdio.write_out(if options.json { "${receipt.to_json_line()}\n" } else { ichor.receipt_page(receipt, style(), home) })?
     status_of(receipt)
 }
 

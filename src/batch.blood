@@ -39,3 +39,10 @@ priv fn way_back(item: ReportItem) -> str {
     if item.kind == NEXT_OUTPUT { return "get it back: build or run the app again" }
     "get it back: ${if item.restore_command == "" { "unclear" } else { item.restore_command }}"
 }
+
+/// What cleaning this kind of storage means for the person.
+priv fn consequence(kind: str) -> str {
+    if kind == DEPENDENCIES { return "reinstall before next use" }
+    if kind == NEXT_OUTPUT { return "the next build takes longer" }
+    "downloads again when needed"
+}
