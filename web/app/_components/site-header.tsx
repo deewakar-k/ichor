@@ -1,3 +1,5 @@
+import Light from "../light";
+import light from "../light.json";
 import Installation from "./installation";
 import SocialLinks from "./social-links";
 
@@ -6,6 +8,7 @@ export default function SiteHeader() {
     <header className="site-header">
       <div className="site-title">
         <h1>ichor</h1>
+        <Light config={light} className="light" />
         <SocialLinks />
       </div>
       <p>

@@ -36,7 +36,7 @@ These rules apply to the Next.js site in `web/`. Run `bun run test:design` there
 
 - **Use text-only labels and disclosures without decorative icons.**
   Plain labels reduce clutter.
-  The X and GitHub logos in the header are the one exception.
+  The X and GitHub logos in the header and the light beside the title are the exceptions.
   <!-- 2026-12-31 “remove the icons” -->
 - **During playback, highlight only the matching command and keep descriptions muted.**
   The highlight connects each action to its terminal command.

@@ -1,0 +1,10 @@
+{
+  "shape": "drop",
+  "seed": 7,
+  "hue": 86,
+  "heat": 0.55,
+  "edge": 0.45,
+  "glow": 0.6,
+  "glint": 0.7,
+  "drift": 0.4
+}

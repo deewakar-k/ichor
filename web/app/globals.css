@@ -73,6 +73,16 @@ body {
   justify-content: space-between;
 }
 
+/* The glow needs room around the light, so the drawing is larger than the space it takes. */
+.light {
+  flex: none;
+  width: 3rem;
+  height: 3rem;
+  margin: -1rem auto -1rem -0.625rem;
+  overflow: visible;
+  pointer-events: none;
+}
+
 /* 44px-tall targets that don't add height, with the last icon on the text edge. */
 .social-links {
   display: flex;
@@ -432,4 +442,83 @@ body {
   color: var(--fg-bright);
   text-decoration: underline;
   text-underline-offset: 0.25em;
+}
+
+/* The page for trying lights: /lab/light. It isn't on the live site. */
+.lab {
+  box-sizing: border-box;
+  width: min(31rem, 100% - 2rem);
+  margin-inline: auto;
+  padding-block: 1.5rem 3rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  font-size: 0.8125rem;
+  color: var(--stone);
+}
+
+.lab h1 {
+  margin: 0;
+  color: var(--fg);
+  font-size: 1.125rem;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+
+.lab :is(button, output) {
+  font: inherit;
+  color: var(--stone);
+}
+
+.lab button {
+  min-height: 44px;
+  padding: 0 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: #1a1a1a;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.lab button:is(:hover, :focus-visible, [aria-pressed="true"]) {
+  color: var(--fg-bright);
+  border-color: var(--comment);
+}
+
+.lab .lab-canvas {
+  padding: 0;
+  background: var(--bg);
+}
+
+.lab-canvas svg {
+  display: block;
+  width: min(100%, 20rem);
+  margin: auto;
+}
+
+.lab-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.lab label {
+  display: grid;
+  grid-template-columns: 13ch minmax(0, 1fr) 4ch;
+  align-items: center;
+  gap: 0.75rem;
+  min-height: 2.25rem;
+}
+
+.lab label output {
+  text-align: right;
+}
+
+.lab .lab-saved {
+  padding: 0;
+}
+
+.lab-saved svg {
+  display: block;
+  width: 3.5rem;
 }
