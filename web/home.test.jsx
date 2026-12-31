@@ -334,9 +334,9 @@ test("the page names its public address", () => {
   expect(metadata.alternates?.canonical).toBe("/");
 });
 
-test("a small light sits beside the title, and screen readers skip it", () => {
+test("a small light sits in front of the title, and screen readers skip it", () => {
   const title = renderToStaticMarkup(<Home />).split("</header>")[0].split("<nav")[0];
-  expect(title).toMatch(/<h1>ichor<\/h1><svg [^>]*class="light"/);
+  expect(title).toMatch(/<svg [^>]*class="light".*<\/svg><h1>ichor<\/h1>/);
   expect(title).toMatch(/<svg [^>]*aria-hidden="true"/);
 });
 

@@ -38,8 +38,8 @@ export default function LightLab() {
   return (
     <main className="lab">
       <div className="site-title">
-        <h1>ichor</h1>
         <Light config={config} className="light" />
+        <h1>ichor</h1>
       </div>
       <button
         type="button"

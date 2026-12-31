@@ -7,8 +7,8 @@ export default function SiteHeader() {
   return (
     <header className="site-header">
       <div className="site-title">
-        <h1>ichor</h1>
         <Light config={light} className="light" />
+        <h1>ichor</h1>
         <SocialLinks />
       </div>
       <p>

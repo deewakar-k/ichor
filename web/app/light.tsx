@@ -51,8 +51,8 @@ const round = (n: number) => Math.round(n * 100) / 100;
 const color = (l: number, c: number, h: number) => `oklch(${round(l)} ${round(c)} ${round(h)})`;
 
 /**
- * A pilot lamp filled with ichor: white-hot in the middle, gold around it, and
- * blood red where the glass is thickest. Only `config` decides how it looks.
+ * A pilot lamp filled with ichor: white-hot in the middle, blood red or
+ * gold around it, and darker where the glass is thickest. Only `config` decides how it looks.
  */
 export default function Light({ config, className }: { config: LightConfig; className?: string }) {
   const id = useId();
@@ -67,6 +67,8 @@ export default function Light({ config, className }: { config: LightConfig; clas
   const h = hue + stray(10);
   const topX = round(32 + stray(rx * 0.6));
   const bottomX = round(32 + stray(rx * 0.6));
+  // Red glows deeper than gold: darker, with more color in it.
+  const gold = Math.min(1, Math.max(0, (h - 25) / 45));
   const blood = h + (22 - h) * 0.75;
   const squash = `translate(${x} ${coreY}) scale(${rx * 1.15} ${ry * 1.15})`;
   const ref = (name: string) => `url(#${id}${name})`;
@@ -75,10 +77,10 @@ export default function Light({ config, className }: { config: LightConfig; clas
     <svg className={className} viewBox="0 0 64 64" aria-hidden="true">
       <defs>
         <radialGradient id={`${id}ichor`} gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform={squash}>
-          <stop offset="0" stopColor={color(0.99, 0.03, h + 20)} />
-          <stop offset={round(0.08 + heat * 0.2)} stopColor={color(0.94, 0.13, h + 18)} />
-          <stop offset={round(0.25 + heat * 0.35)} stopColor={color(0.8, 0.17, h)} />
-          <stop offset="1" stopColor={color(0.62 - edge * 0.2, 0.19, h + (blood - h) * (0.4 + edge * 0.6))} />
+          <stop offset="0" stopColor={color(0.96 + gold * 0.03, 0.05 - gold * 0.02, h + 20)} />
+          <stop offset={round(0.08 + heat * 0.2)} stopColor={color(0.78 + gold * 0.16, 0.16 - gold * 0.03, h + gold * 18)} />
+          <stop offset={round(0.25 + heat * 0.35)} stopColor={color(0.62 + gold * 0.18, 0.24 - gold * 0.07, h)} />
+          <stop offset="1" stopColor={color(0.52 + gold * 0.1 - edge * 0.2, 0.19, h + (blood - h) * (0.4 + edge * 0.6))} />
         </radialGradient>
         {[["top", topX, top], ["bottom", bottomX, bottom]].map(([name, cx, cy]) => (
           <radialGradient key={name} id={`${id}${name}`} gradientUnits="userSpaceOnUse" cx={cx} cy={cy} r={round(rx * 0.7)}>
@@ -90,8 +92,8 @@ export default function Light({ config, className }: { config: LightConfig; clas
         <filter id={`${id}far`} x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="6" /></filter>
         <clipPath id={`${id}glass`}><path d={outline} /></clipPath>
       </defs>
-      <path d={outline} fill={color(0.66, 0.2, h - 12)} filter={ref("far")} opacity={round(glow * 0.9)} />
-      <path d={outline} fill={color(0.74, 0.18, h)} filter={ref("near")} opacity={round(glow * 0.7)} />
+      <path d={outline} fill={color(0.58 + gold * 0.08, 0.23 - gold * 0.03, h - gold * 12)} filter={ref("far")} opacity={round(glow * 0.9)} />
+      <path d={outline} fill={color(0.62 + gold * 0.12, 0.24 - gold * 0.06, h)} filter={ref("near")} opacity={round(glow * 0.7)} />
       <path d={outline} fill={ref("ichor")} />
       <g clipPath={ref("glass")}>
         <path d={outline} fill="none" stroke={color(0.36, 0.14, blood)} strokeWidth="4" opacity={round(edge * 0.55)} />

@@ -27,6 +27,7 @@ These rules apply to the Next.js site in `web/`. Run `bun run test:design` there
 
 - **Keep text static.** Change emphasis instantly. Animate demonstration mechanics and their counters.
   Stable text keeps attention on the demonstration.
+  The name is the exception: it flickers with the drop in front of it.
   <!-- 2026-12-31 “remove the text animation” -->
 - **Autoplay demonstrations in view and provide a still state for reduced motion.**
   Visitors can understand the workflow without clicking.
@@ -36,7 +37,7 @@ These rules apply to the Next.js site in `web/`. Run `bun run test:design` there
 
 - **Use text-only labels and disclosures without decorative icons.**
   Plain labels reduce clutter.
-  The X and GitHub logos in the header and the light beside the title are the exceptions.
+  The X and GitHub logos in the header and the light in front of the title are the exceptions.
   <!-- 2026-12-31 “remove the icons” -->
 - **During playback, highlight only the matching command and keep descriptions muted.**
   The highlight connects each action to its terminal command.
