@@ -19,6 +19,7 @@ pub fn Report.judge(mut report: Report, now: std.time.Timestamp, home: str) {
 /// The first reason that applies to `item`, found at `target`. Doubts about what is inside come first,
 /// because waiting doesn't make those go away.
 priv fn reason_to_leave_alone(item: ReportItem, target: str, now: std.time.Timestamp, home: str) -> Option<str> {
+    if item.kind == INSTALLERS { return .Some("ichor never cleans this") }
     if why_shown(item.path) is .Some(reason) && item.kind != PACKAGE_CACHE { return .Some(reason) }
     if !item.complete { return .Some("couldn't be fully read") }
     if !item.strays.is_empty() { return .Some("${counted(item.strays.len(), "thing")} inside may be yours") }

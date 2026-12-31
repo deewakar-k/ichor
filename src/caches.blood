@@ -4,9 +4,9 @@ namespace ichor
 
 /// Where each tool keeps its cache, unless its settings say otherwise. Logins, settings and the tools
 /// themselves can sit right beside these, so only these exact folders are ever looked at or moved.
-const CACHES: [(str, str); 10] = [
+const CACHES: [(str, str); 11] = [
     ("npm", NPM_CACHE), ("bun", BUN_CACHE), ("yarn", YARN_CACHE), ("yarn", YARN_BERRY_CACHE), ("uv", UV_CACHE),
-    ("pip", PIP_CACHE), ("cargo", CARGO_REGISTRY), ("go", GO_BUILD_CACHE), ("pnpm", PNPM_STORE), ("go", GO_MODULES),
+    ("pip", PIP_CACHE), ("cargo", CARGO_REGISTRY), ("go", GO_BUILD_CACHE), ("pnpm", PNPM_CACHE), ("pnpm", PNPM_STORE), ("go", GO_MODULES),
 ]
 const NPM_CACHE: str = ".npm/_cacache"
 const BUN_CACHE: str = ".bun/install/cache"

@@ -18,12 +18,13 @@ test "deep finds the forgotten projects, once each, and nothing in closed places
     provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
         add_neglected_home()?
         assert found_by("scan")? == "/Users/me: code/app, code/clients/chat, npm, ollama"
-        assert found_by("scan --deep")? == "/Users/me: Desktop/demo, Documents/2021/portfolio, Documents/2021/portfolio/packages/theme, Old Stuff/shop, code/app, code/clients/chat, npm, ollama"
+        assert found_by("scan --deep")? == "/Users/me: Desktop/demo, Documents/2021/portfolio, Documents/2021/portfolio/packages/theme, Old Stuff/shop, code/app, code/clients/chat, npm, ollama, you"
         assert say("scan --deep", "")? == (0, "22 bytes can be cleaned\n\n  12 bytes  package caches\n  10 bytes  old project packages\n\nrun ichor clean --deep\n$LOOKING")
         assert say("--deep", "")? == say("scan --deep", "")?
         let text = say("scan --deep --verbose", "")?.1
         assert text.contains("\nfound by looking further: 12 bytes in 4 items\n") && text.contains("  ~/Desktop/demo/node_modules                             400 days ago  1 thing inside may be yours\n")
-        assert !text.contains("installer") && !say("scan --verbose", "")?.1.contains("looking further")
+        assert text.contains("\ninstallers: 10 bytes\n  10 bytes  ~/Downloads  400 days ago  ichor never cleans this\n") && !text.contains("big-installer")
+        assert !say("scan --verbose", "")?.1.contains("installers") && !say("scan --verbose", "")?.1.contains("looking further")
         let _ = say("scan --deep --json", "")?
         assert std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?.deep && !scanned()?.deep
     }
@@ -89,5 +90,18 @@ test "ichor never goes into another drive" {
             let _ = say("clean --deep", "y\n")?
             assert std.sys.Fs.exists("$APP/react/drive/huge")? && std.sys.Fs.exists(CHAT)? && std.sys.Fs.exists(CACHE)?
         } }
+    }
+}
+
+test "installers are counted by name, directly in downloads, and never moved" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Env.Test, Later, PretendTrash } {
+        set_up()?
+        for name in ["a.dmg", "b.PKG", "c.xip", "d.iso", "notes.txt", "dmg", "folder/e.dmg"] { put("/Users/me/Downloads/$name", "0123456789")? }
+        std.sys.Fs.symlink("/Users/me/Downloads/notes.txt", "/Users/me/Downloads/f.dmg")?
+        let _ = say("scan --deep --json", "")?
+        let items = [i.clone() for i in std.json.decode<ichor.Report>(std.sys.Stdio.Capture.stdout_text()?)?.items if i.kind == "installers"]
+        assert items.len() == 1 && items[0].bytes == 40 && items[0].contents.files == 4 && items[0].owner == "you"
+        let _ = say("clean --deep", "y\n")?
+        assert std.sys.Fs.exists("/Users/me/Downloads/a.dmg")?
     }
 }

@@ -35,7 +35,8 @@ pub struct Report {
 /// One folder that takes up space, and everything ichor knows about it.
 @derive(std.Json)
 pub struct ReportItem {
-    /// `dependencies`, `next_output`, `package_cache`, `app_cache`, `logs`, `xcode`, `ai_sessions` or `ai_models`.
+    /// `dependencies`, `next_output`, `package_cache`, `app_cache`, `logs`, `xcode`, `ai_sessions`,
+    /// `ai_models` or `installers`.
     pub kind: str,
     pub path: str,
     /// What it belongs to: the project's folder, or the name of the tool or app.

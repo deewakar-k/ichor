@@ -11,6 +11,7 @@ priv fn files_of(cache: str) -> Vec<str> {
     match cache {
         "Library/Caches/Yarn" => ["v6/npm-is-odd-3.0.1-$SHA-integrity/node_modules/is-odd/index.js", "v6/npm-left-7.0.0-$SHA/x", "v6/.tmp/half-done"],
         ".yarn/berry/cache" => ["@types-node-npm-24.0.0-bece872c13-10c0.zip", "left-https-5f2a79c53e-10c0.zip", "old-npm-1.0.0-bece872c13-8.zip"],
+        "Library/Caches/pnpm" => ["metadata-v1.3/registry.npmjs.org/is-odd.json", "metadata-v1.3/registry.npmjs.org/@types/node.json"],
         "Library/pnpm/store" => ["v10/files/0a/$SUM", "v10/index/0a/$SUM-is-odd@3.0.1.json"],
         ".cache/uv" => ["CACHEDIR.TAG", ".gitignore", ".lock", "archive-v0/iz3xjjdzr7za9nd7mft3dmob/six.py", "simple-v28/pypi/six.rkyv"],
         "Library/Caches/pip" => ["http-v2/6/0/a/b/c/60abc0", "http-v2/6/0/a/b/c/60abc0.body", "selfcheck/5fafc775", "wheels/07/8b/c0/c04f/six-1.17.0-py2.py3-none-any.whl", "wheels/07/8b/c0/c04f/origin.json"],
@@ -20,7 +21,8 @@ priv fn files_of(cache: str) -> Vec<str> {
     }
 }
 
-const CLEANABLE: [(str, str); 6] = [
+const CLEANABLE: [(str, str); 7] = [
+    ("pnpm", "Library/Caches/pnpm"),
     ("yarn", "Library/Caches/Yarn"), ("yarn", ".yarn/berry/cache"), ("uv", ".cache/uv"), ("pip", "Library/Caches/pip"),
     ("cargo", ".cargo/registry"), ("go", "Library/Caches/go-build"),
 ]
@@ -68,7 +70,7 @@ test "all of them together still ask one question" {
         for (_, cache) in CLEANABLE { add_tool_cache("/Users/me", cache)? }
         for (_, cache) in ONLY_SHOWN { add_tool_cache("/Users/me", cache)? }
         let scan = scanned()?
-        assert [i.clone() for i in scan.items if i.kind == "package_cache"].len() == 10
+        assert [i.clone() for i in scan.items if i.kind == "package_cache"].len() == 11
         let (status, out) = say("clean", "y\n")?
         assert status == 0 && out.split("[y/N]").len() == 2 && out.split("package caches").len() == 2
         for (_, cache) in CLEANABLE { assert !std.sys.Fs.exists("/Users/me/$cache")? }
@@ -92,6 +94,7 @@ test "anything a tool didn't name keeps its cache where it is" {
     let cases: Vec<(str, str)> = [
         ("Library/Caches/Yarn", "notes.txt"), ("Library/Caches/Yarn", "v6/photos/a.jpg"), ("Library/Caches/Yarn", "v6/npm-mine/x"), ("Library/Caches/Yarn", "v6/npm-is-odd-$SHA.txt"), ("Library/Caches/Yarn", "old/x"), ("Library/Caches/Yarn", "v6/mine-1-$SHA/x"),
         (".yarn/berry/cache", "backup.zip"), (".yarn/berry/cache", "photos-1-2.zip"), (".yarn/berry/cache", "my-old-photos.zip"), (".yarn/berry/cache", "is-odd-npm-3.0.1-93c3c3f41b-10c0.txt"), (".yarn/berry/cache", "photos/a.jpg"), (".yarn/berry/cache", "a-bece872c13-10C0.zip"),
+        ("Library/Caches/pnpm", "notes.txt"), ("Library/Caches/pnpm", "dlx/a/x"), ("Library/Caches/pnpm", "metadata-mine/x"), ("Library/Caches/pnpm", "metadata-v"),
         (".cache/uv", "notes.txt"), (".cache/uv", "photos/a.jpg"), (".cache/uv", "archive-v/x"), (".cache/uv", "My-v0/x"), (".cache/uv", "-v0/x"), (".cache/uv", "notes-vacation/x"),
         ("Library/Caches/pip", "notes.txt"), ("Library/Caches/pip", "photos/a.jpg"), ("Library/Caches/pip", "http-v2/6/mine.txt"), ("Library/Caches/pip", "http-v2/6/0/60abc0.txt"), ("Library/Caches/pip", "selfcheck/notes"), ("Library/Caches/pip", "wheels/07/notes.txt"), ("Library/Caches/pip", "wheels/mine/six.whl"),
         (".cargo/registry", "notes.txt"), (".cargo/registry", "mine/x"), (".cargo/registry", "src/mine/x"), (".cargo/registry", "src/mine01949cf8c6b5b557f/a-1/x"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/notes.txt"), (".cargo/registry", "src/index.crates.io-1949cf8c6b5b557f/mycode/lib.rs"), (".cargo/registry", "cache/index.crates.io-1949cf8c6b5b557f/x.zip"), (".cargo/registry", "cache/index.crates.io-1949cf8c6b5b557/x.crate"),
@@ -130,7 +133,7 @@ test "a link inside, even with a fitting name, keeps the cache where it is" {
 
 test "the right place without the tool's own mark isn't counted" {
     let cases: Vec<(str, str, str)> = [
-        ("Library/Caches/Yarn", "v6", "photos"), (".yarn/berry/cache", "", ""), ("Library/pnpm/store", "v10/index", "v10/pictures"), (".cache/uv", "CACHEDIR.TAG", "tag"),
+        ("Library/Caches/Yarn", "v6", "photos"), (".yarn/berry/cache", "", ""), ("Library/pnpm/store", "v10/index", "v10/pictures"), ("Library/Caches/pnpm", "metadata-v1.3", "photos"), (".cache/uv", "CACHEDIR.TAG", "tag"),
         ("Library/Caches/pip", "http-v2", "photos"), (".cargo/registry", "CACHEDIR.TAG", "tag"), ("Library/Caches/go-build", "README", "readme.txt"), ("Library/Caches/go-build", "00", "photos"), ("go/pkg/mod", "cache/download", "cache/photos"),
     ]
     for (cache, from, to) in cases {

@@ -79,3 +79,34 @@ priv fn add_known_places(mut report: Report, home: str) needs { std.sys.Fs } {
         }
     }
 }
+
+const INSTALLERS: str = "installers"
+const DOWNLOADS: str = "Downloads"
+
+/// Adds how much the installers directly in Downloads take up. Only a deep scan looks there, because
+/// macOS asks for permission the first time.
+priv fn add_installers(mut report: Report, home: str) needs { std.sys.Fs } {
+    let place = std.path.join(home, DOWNLOADS)
+    let bytes: u64 = 0
+    let contents = Contents {}
+    let newest = std.time.Timestamp { ns: 0 }
+    try {
+        if why_closed(place, home)? is .Some(_) { return }
+        for entry in real_folder(place)?.entries {
+            let name = std.text.ascii_lower_str(entry.name)
+            if entry.kind != .File || !(name.ends_with(".dmg") || name.ends_with(".pkg") || name.ends_with(".xip") || name.ends_with(".iso")) { continue }
+            let file = std.sys.Fs.stat(std.path.join(place, entry.name))?
+            bytes += file.len
+            contents.files += 1
+            newest = later(newest, file.modified)
+        }
+    } catch {
+        // Trouble with Downloads itself was already recorded while searching it.
+        std.sys.IoError { .. } | NotDirectory { .. } => return,
+    }
+    if contents.files == 0 { return }
+    report.items.push(ReportItem {
+        kind: INSTALLERS, path: DOWNLOADS, owner: "you", last_changed: .Some(std.time.format_rfc3339(newest)), bytes, complete: true, contents,
+        evidence: [], restore_command: "", restore_folder: "", strays: [], contents_checked: false,
+    })
+}

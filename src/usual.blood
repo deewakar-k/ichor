@@ -51,6 +51,7 @@ pub fn report_on_home(home: str, reach: Reach) -> Report needs { std.sys.Fs } fa
     report.deep = reach.deep
     add_caches(mut report, home)
     if reach.everything { add_known_places(mut report, home) }
+    if reach.everything && reach.deep { add_installers(mut report, home) }
     settle_report(mut report)
     report
 }
